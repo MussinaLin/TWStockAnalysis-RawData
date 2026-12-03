@@ -43,6 +43,7 @@ tw-stock-rawdata --update-shares      # 只刷新 stocks.issued_shares
 tw-stock-rawdata --dahu               # 每週：大戶/散戶持股佔比 + etfs 清單的 ETF 受益人數（TDCC）
 python tools/backfill_etf_month_aum.py [--apply]  # 一次性：ETF 近 12 個月月底規模（e添富，只補 NULL）
 python tools/backfill_mini_futures_oi.py [--start YYYY-MM-DD] [--apply]  # 一次性：小台／微台未平倉 6 欄（只 UPDATE）
+python tools/backfill_twse_insti.py --start ... --end ... [--apply]  # 一次性：以 T86 重寫上市個股三大法人 4 欄（只 UPDATE）
 
 # 測試
 pytest tests/unit/
@@ -123,3 +124,6 @@ PG infra（docker compose）由下游 `TWStockAnalysis` repo 擁有；本 repo �
   **休市回只有表頭的 CSV 而非 alert**、每列有尾逗號（讀檔要 `index_col=False`，否則整列錯位）。
   全市場未平倉只加總「一般」單式列（含週契約），價差與盤後列不算。`tools/backfill_mini_futures_oi.py`
   只 UPDATE 不 INSERT（理由同 `--backfill-futures-oi`）。
+- **T86 的 `dealer_net` 要完全比對欄名「自營商買賣超股數」**（`_find_twse_dealer_net_column`）：排在前面的
+  「外資自營商買賣超股數」字面也含「自營商買賣超」，關鍵字比對會抓錯（多數為 0）。2026-12 前的歷史就是這樣錯的，
+  已用 `tools/backfill_twse_insti.py` 重寫。**不要**改回 `_find_columns` 的關鍵字比對。

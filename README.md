@@ -175,6 +175,31 @@ tw-stock-rawdata --dahu --from 2026-05-01 --to 2026-05-31
 已存在的 row（不新增 row）。與 `--backfill-limits` 不同，它**支援** `--backfill-stocks`
 限定股票。兩市場名單皆取得失敗時直接放棄、不寫入。結果冪等，可重複執行，不需 `--force`。
 
+### 三大法人買賣超（foreign_net / trust_net / dealer_net）
+
+單位為張；`institutional_investors_net` = 三者相加。daily 的來源是上市 TWSE `T86`、上櫃 TPEX
+三大法人，股數以 `// 1000` 換算成張（負數往下取整）；`--backfill-stocks` 改用 MoneyDJ `zcl`
+（已是張、四捨五入），兩者可能差 1 張。當日沒有法人交易的個股不在來源表內，寫 NULL。
+
+- 上市 `foreign_net` 取「外陸資買賣超股數(不含外資自營商)」；`dealer_net` 取「自營商買賣超股數」
+  （自行買賣＋避險）。**T86 的 dealer 欄要完全比對欄名**：排在它前面的「外資自營商買賣超股數」
+  字面上也含「自營商買賣超」，用關鍵字比對會抓錯欄（多數個股為 0）。
+- 2026-12 以前的 parser 就是抓錯了這一欄，上市個股的 `dealer_net` 與合計在歷史資料裡都錯。
+  已改為完全比對，歷史用一次性的 `tools/backfill_twse_insti.py` 重寫：
+
+```bash
+# 預設只模擬：印目標 DB host、每天 T86 命中幾檔、將更新幾列（各欄變動數）
+python tools/backfill_twse_insti.py --start 2026-11-20 --end 2026-11-20
+# 確認目標 DB 後才寫（每個交易日 1 次 T86 請求，每天各自 commit）
+python tools/backfill_twse_insti.py --start 2022-01-03 --end 2026-12-02 --apply
+# 重跑取得失敗的日期
+python tools/backfill_twse_insti.py --dates 2024-03-01,2024-03-04 --apply
+```
+
+  只 UPDATE 已存在、且出現在 T86 的列（不在 T86 的不動），四欄一律以 T86 為準（`--backfill-stocks`
+  寫過的列也改回 T86 的換算）。DB 有列代表是交易日，T86 回「沒有符合條件的資料」一律當成限流：
+  等 180 秒重試 3 次，仍失敗就列在最後，用 `--dates` 重跑。
+
 ### 持股比例（foreign / insti / trust_holding_pct）
 
 `stock_daily_raw` 的 `foreign_holding_pct` / `insti_holding_pct` / `trust_holding_pct`
