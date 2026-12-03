@@ -1090,8 +1090,10 @@ def expand_tpex_stock_day(
 ) -> dict[dt.date, dict[str, float | int | None]]:
     """把 TPEX 個股月表展開成 `date -> {open/high/low/close/volume/change}`。
 
-    TPEX 月表的成交量欄位是「成交張數」，**在此 × 1000 換算成股**，讓兩個市場的
+    TPEX 月表的成交量欄位是「成交張數」，舊年份叫「成交仟股」（2023-06 實測；2025-07
+    為「成交張數」），兩者單位相同，**在此 × 1000 換算成股**，讓兩個市場的
     展開結果單位一致（呼叫端契約為股，`_build_daily_rows` 尾端再 `// 1000`）。
+    只認其中一個欄名時，另一段年份的 volume / turnover_rate 會靜默變 NULL。
     代價是失去零股尾數：實測 3,709 張 × 1000 = 3,709,000，實際 3,709,228 股。
     對已寫入 DB 的「張」而言結果相同（3709 == 3709），僅 `turnover_rate` 有約
     0.006% 相對誤差，已於設計階段確認接受。
@@ -1112,7 +1114,7 @@ def expand_tpex_stock_day(
         date = _roc_to_date(row.get("日 期"))
         if date is None:
             continue
-        lots = _clean_int(row.get("成交張數"))
+        lots = _clean_int(row.get("成交張數", row.get("成交仟股")))
         out[date] = {
             "open": _clean_number(row.get("開盤")),
             "high": _clean_number(row.get("最高")),

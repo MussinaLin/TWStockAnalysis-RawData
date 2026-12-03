@@ -465,7 +465,9 @@ python tools/backfill_market_nulls.py --only day-trade --apply # TWSE 逐日，�
 `--backfill-stocks` 走 **per-stock 區間抓取**，與其他回補模式的成本結構不同：
 
 - OHLCV + 漲跌價差：每檔**每月 1 次**請求（上市走 TWSE `STOCK_DAY`、
-  上櫃走 TPEX 個股月表 `afterTrading/tradingStock`）
+  上櫃走 TPEX 個股月表 `afterTrading/tradingStock`）。TPEX 月表的成交量欄名隨年份不同
+  （舊年份「成交仟股」、近年「成交張數」，單位相同），兩個都要認；2026-12 以前只認後者，
+  回補舊年份上櫃股時 volume / turnover_rate 會是 NULL
 - 三大法人：每檔**整段 1 次**請求（MoneyDJ `zcl`，與外資/法人/投信持股佔比同一頁，
   故為零額外請求）
 - 融資融券：每檔整段 1 次（MoneyDJ）

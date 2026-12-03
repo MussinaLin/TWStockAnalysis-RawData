@@ -111,6 +111,21 @@ def test_expand_empty_frame_returns_empty_dict() -> None:
     assert expand_tpex_stock_day(pd.DataFrame()) == {}
 
 
+def test_tpex_expand_accepts_thousand_shares_volume_column() -> None:
+    """舊年份的 TPEX 月表成交量欄叫「成交仟股」（2023-06 實測），單位與「成交張數」相同。
+
+    只認「成交張數」時，回補舊年份的上櫃股 volume 與 turnover_rate 會靜默變 NULL。
+    """
+    df = pd.DataFrame(
+        [["112/06/02", "348", "61,803", "176.00", "182.00", "175.00", "175.00",
+          "0.00", "420"]],
+        columns=["日 期", "成交仟股", "成交仟元", "開盤", "最高", "最低",
+                 "收盤", "漲跌", "筆數"],
+    )
+
+    assert expand_tpex_stock_day(df)[dt.date(2023, 6, 2)]["volume"] == 348_000
+
+
 if __name__ == "__main__":
     import pytest
 
