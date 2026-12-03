@@ -188,6 +188,22 @@ def prepare_tpex_3insti(df: pd.DataFrame) -> pd.DataFrame:
     return temp
 
 
+_TWSE_DEALER_NET_COL = _normalize_col("自營商買賣超股數")
+
+
+def _find_twse_dealer_net_column(df: pd.DataFrame) -> str | None:
+    """T86 的自營商合計欄（正規化後完全等於「自營商買賣超股數」）。
+
+    不可用「包含關鍵字」比對：「外資自營商買賣超股數」排在合計欄前面，字面上也含
+    「自營商買賣超」，會被先抓到（多數個股為 0）；「自營商買賣超股數(自行買賣)／(避險)」
+    則是拆項。找不到就回 None，由必要欄位檢查擋下，不退而取近似欄。
+    """
+    for col in df.columns:
+        if _normalize_col(str(col)) == _TWSE_DEALER_NET_COL:
+            return col
+    return None
+
+
 def prepare_twse_3insti(df: pd.DataFrame) -> pd.DataFrame:
     """Prepare TWSE institutional investors data into standard format."""
     cols = _find_columns(df, {
@@ -195,8 +211,8 @@ def prepare_twse_3insti(df: pd.DataFrame) -> pd.DataFrame:
         "name": [["名稱"]],
         "foreign_net": [["外陸資", "買賣超"], ["外資", "買賣超"]],
         "trust_net": [["投信", "買賣超"]],
-        "dealer_net": [["自營商買賣超"], ["自營商", "買賣超"]],
     })
+    cols["dealer_net"] = _find_twse_dealer_net_column(df)
 
     temp = _extract_standard_columns(
         df, cols, required=["symbol", "foreign_net", "trust_net", "dealer_net"],
