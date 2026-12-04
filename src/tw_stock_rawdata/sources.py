@@ -30,7 +30,9 @@ TPEX_3INSTI_V2_URL = (
 TPEX_STOCK_DAY_URL = (
     "https://www.tpex.org.tw/www/zh-tw/afterTrading/tradingStock"
 )
-TWSE_COMPANY_BASIC_URL = "https://dts.twse.com.tw/opendata/t187ap03_L.csv"
+# 不可改回 dts.twse.com.tw 的 t187ap03_L.csv：該檔出表日期停在 2024-05-22（1130522）不再更新，
+# 之後上市的股票都不在裡面，既有股票的股數也停在當時。OpenAPI 同一份資料集每天更新、欄名相同。
+TWSE_COMPANY_BASIC_URL = "https://openapi.twse.com.tw/v1/opendata/t187ap03_L"
 TPEX_COMPANY_BASIC_URL = "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O"
 TWSE_TAIEX_OHLC_URL = "https://www.twse.com.tw/indicesReport/MI_5MINS_HIST"
 TWSE_MARKET_VOLUME_URL = "https://www.twse.com.tw/exchangeReport/FMTQIK"
@@ -662,21 +664,20 @@ def fetch_tpex_stock_day(
 
 
 def fetch_twse_company_basic(session: requests.Session) -> pd.DataFrame:
-    """Fetch TWSE listed company basic info including issued shares."""
+    """上市公司基本資料（含「已發行普通股數或TDR原股發行股數」），TWSE OpenAPI。
+
+    回傳 JSON list，欄名與舊 CSV 相同（公司代號／公司簡稱／已發行普通股數或TDR原股發行股數…），
+    `prepare_twse_issued_shares` 不必改。來源為何不用 dts CSV 見 `TWSE_COMPANY_BASIC_URL`。
+    """
     response = _http_get(session, TWSE_COMPANY_BASIC_URL)
+    payload = response.json()
 
-    content = response.content
-    for encoding in ("utf-8-sig", "cp950", "big5"):
-        try:
-            text = content.decode(encoding)
-            break
-        except UnicodeDecodeError:
-            text = ""
-    if not text:
-        raise DataUnavailableError("TWSE 公司基本資料解碼失敗")
+    if not isinstance(payload, list):
+        raise DataUnavailableError("TWSE 公司基本資料回傳格式異常")
+    if not payload:
+        raise DataUnavailableError("TWSE 公司基本資料無資料")
 
-    df = pd.read_csv(io.StringIO(text))
-    return df
+    return pd.DataFrame(payload)
 
 
 def fetch_tpex_company_basic(session: requests.Session) -> pd.DataFrame:

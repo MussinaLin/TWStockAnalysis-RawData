@@ -39,7 +39,7 @@ tw-stock-rawdata --backfill-trust-holding --backfill-start ... --backfill-end ..
 tw-stock-rawdata --backfill-margin --backfill-start ... --backfill-end ...  # 只回補融資融券（交易所逐日整批；餘額以隔日前日餘額為準）
 tw-stock-rawdata --backfill-futures-oi --backfill-start ... --backfill-end ...  # 只回補台指期三大法人未平倉（期交所整段 1 發、只近三年）
 tw-stock-rawdata --backfill-vix --backfill-start ... --backfill-end ...  # 只回補台指 VIX（期交所月檔每月 1 發、只近 4 個月）
-tw-stock-rawdata --update-shares      # 只刷新 stocks.issued_shares
+tw-stock-rawdata --update-shares      # 只刷新 stocks.issued_shares（daily 每次也會先刷新）
 tw-stock-rawdata --dahu               # 每週：大戶/散戶持股佔比 + etfs 清單的 ETF 受益人數（TDCC）
 python tools/backfill_etf_month_aum.py [--apply]  # 一次性：ETF 近 12 個月月底規模（e添富，只補 NULL）
 python tools/backfill_mini_futures_oi.py [--start YYYY-MM-DD] [--apply]  # 一次性：小台／微台未平倉 6 欄（只 UPDATE）
@@ -127,3 +127,7 @@ PG infra（docker compose）由下游 `TWStockAnalysis` repo 擁有；本 repo �
 - **T86 的 `dealer_net` 要完全比對欄名「自營商買賣超股數」**（`_find_twse_dealer_net_column`）：排在前面的
   「外資自營商買賣超股數」字面也含「自營商買賣超」，關鍵字比對會抓錯（多數為 0）。2026-12 前的歷史就是這樣錯的，
   已用 `tools/backfill_twse_insti.py` 重寫。**不要**改回 `_find_columns` 的關鍵字比對。
+- **發行股數每次執行都要從 API 刷新**（`_get_issued_shares`）：不要改回「DB 有資料就不打 API」，否則既有股票的股數
+  會停在第一次抓到的值、新股永遠是 NULL（2026-12 有 171 檔過期）。上市來源用 TWSE OpenAPI，**不要**改回
+  `dts.twse.com.tw` 的 CSV（停在 2024-05-22）；也**不要**改用 `MI_QFIIS`／TPEX `insti/qfii` 的「發行股數」
+  （上市股數不含私募，跟玩股網、鉅亨的週轉率對不上）。

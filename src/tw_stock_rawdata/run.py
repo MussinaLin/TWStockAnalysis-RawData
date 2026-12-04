@@ -179,30 +179,34 @@ def _get_issued_shares(
     session: requests.Session,
     config: AppConfig,
 ) -> dict[str, int]:
-    """Get issued shares, loading from DB or fetching from API.
+    """發行股數（`turnover_rate` 的分母）：每個行程第一次呼叫時打 API 刷新並寫回 stocks。
 
-    Priority: in-memory cache → DB → API (then upsert to DB).
+    順序：記憶體快取 → DB 現有值為底 → 上市／上櫃公司基本資料 API（各 1 次請求）覆蓋並 upsert。
+    每天刷新，股數才會跟著增資、減資、私募變動（玩股網、鉅亨的週轉率都用當天的
+    「已發行普通股數」）。舊做法「DB 有資料就不打 API」會讓既有股票的股數停在第一次
+    抓到的值、新加入的股票永遠拿不到股數（2026-12 發現 171 檔過期、4585／7765 為 NULL）。
+    API 失敗（或只成功一個市場）時，取不到的股票沿用 DB 現有值，不讓 turnover_rate 整批變 NULL。
     """
     global _issued_shares_cache
     if _issued_shares_cache:
         return _issued_shares_cache
 
-    _issued_shares_cache = load_stock_shares(config.database_url)
-    if _issued_shares_cache:
-        print(f"已從 DB 載入 {len(_issued_shares_cache)} 筆發行股數")
-        return _issued_shares_cache
+    shares = load_stock_shares(config.database_url)
 
-    print("正在從 API 取得發行股數...")
+    print("正在從 API 刷新發行股數...")
     df = _fetch_issued_shares_from_api(session)
-    if not df.empty:
+    if df.empty:
+        print(f"發行股數 API 全部取得失敗，沿用 DB 現有的 {len(shares)} 筆")
+    else:
         upsert_stock_shares(config.database_url, df)
-        print(f"已寫入 {len(df)} 筆發行股數至 DB")
+        print(f"已刷新 {len(df)} 筆發行股數至 DB")
         for _, row in df.iterrows():
             symbol = str(row["symbol"]).strip()
             issued = row["issued_shares"]
             if symbol and pd.notna(issued):
-                _issued_shares_cache[symbol] = int(issued)
+                shares[symbol] = int(issued)
 
+    _issued_shares_cache = shares
     return _issued_shares_cache
 
 

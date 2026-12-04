@@ -76,7 +76,7 @@ tw-stock-rawdata --backfill-vix --backfill-start 2026-08-01 --backfill-end 2026-
 # 強制覆蓋既有資料
 tw-stock-rawdata --backfill-start ... --backfill-end ... --force
 
-# 刷新 stocks.issued_shares
+# 只刷新 stocks.issued_shares（daily 每次也會先刷新，見「發行股數與週轉率」）
 tw-stock-rawdata --update-shares
 
 # 更新大戶/散戶持股佔比與 ETF 受益人數（TDCC 集保戶股權分散表，每週一次；只更新此資料，其他不動）
@@ -231,6 +231,29 @@ MoneyDJ 法人持股頁（`zcl`），與三大法人買賣超是同一次請求�
 `--backfill-stocks` 限定股票；某檔 MoneyDJ 失敗時繼續下一檔，收尾列出失敗代號供重跑。
 結果冪等，可重複執行，不需 `--force`。之後的新資料不必再回補：daily、一般區間回補、
 `--backfill-stocks` 都會寫這一欄。
+
+### 發行股數與週轉率（stocks.issued_shares / turnover_rate）
+
+`turnover_rate` = 當日成交股數 ÷ `stocks.issued_shares`（比例，不是 %）。分母是公司基本資料的
+「已發行普通股數」：上市取 TWSE OpenAPI `opendata/t187ap03_L`，上櫃取 TPEX OpenAPI
+`mopsfin_t187ap03_O`，含未上市的私募股。2026-12 比對過，玩股網、鉅亨、HiStock 的週轉率／發行股數都用
+這個數（例：2408 南亞科 3,450,205,894 股，含私募 351,578,000 股）。
+
+- **每次執行都刷新**：daily 與各種回補在第一次需要股數時打上述兩支 API（共 2 次請求），寫回
+  `stocks`（`upsert_stock_shares`）後才算 `turnover_rate`。API 失敗或只成功一個市場時，取不到的
+  股票沿用 DB 現有值。`--update-shares` 只做這一步。
+- **不要改回 `dts.twse.com.tw/opendata/t187ap03_L.csv`**：那份 CSV 的出表日期停在 2024-05-22，
+  之後上市的股票（如 4585、7765）都不在裡面。加上舊邏輯是「DB 有資料就不打 API」，2026-12 時
+  有 171 檔啟用股的股數停在 2024-05，4585／7765 一直是 NULL。
+- **不要改用每日外資持股表的「發行股數」**（上市 `MI_QFIIS`、上櫃 `insti/qfii`，MoneyDJ 持股頁也是
+  同一套）：那是交易所的上市股數，不含私募、更新時間也和公司登記不同（2026-12-02 上市 42/200 檔、
+  上櫃 15/70 檔不一致，最大差 10–15%），算出來跟其他網站對不上。
+- 回補歷史日期時用的是**目前**的股數；遇到增資、減資、私募，舊日期的週轉率會失準。
+- **歷史資料的來源**（2026-12 一次性處理，不在程式裡）：玩股網涵蓋的期間（最近 490 個交易日，
+  約 2024-11-28～2026-12-03）先用「玩股網成交量 ÷ 玩股網週轉率」反推它每天用的股數（當時的股數，
+  增資、私募生效日才換），再用我們的成交量重算。不直接抄它的週轉率，因為玩股網的成交量不含鉅額
+  交易，跟交易所的量不同。更早的日期維持原值（上市股是 2024-05-22 的股數快照）；5371 玩股網沒有
+  資料，也維持原值。
 
 ### 只回補融資融券（--backfill-margin）
 
