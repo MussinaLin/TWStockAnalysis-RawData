@@ -456,6 +456,41 @@ python tools/backfill_vix_history.py --start 2022-01-01 --end 2026-11-20 --apply
       該日全部個股。
 - 歷史回補尚未提供（TWSE 2014-01-06 起都有資料）；目前只有 daily 與一般區間回補會寫。
 
+### 臺指選擇權未平倉 P/C 比（market_daily.txo_pc_oi_ratio）
+
+給下游做大盤區間高低點分析。只存**未平倉** P/C 比（成交量 P/C 比與四個原始口數不存）。
+
+| 欄位 | 意義 | 2026-12-09 實測 |
+|------|------|------|
+| `txo_pc_oi_ratio` | 臺指選擇權賣權未平倉量 ÷ 買權未平倉量，期交所公布值，存**小數** | 52.61% → 0.5261 |
+
+- **來源**：期交所「臺指選擇權 Put/Call 比」下載（`POST https://www.taifex.com.tw/cht/3/pcRatioDown`，
+  form `down_type=`、`queryStartDate`／`queryEndDate` = `YYYY/MM/DD`）。cp950 CSV，每個交易日 1 列，
+  取「買賣權未平倉量比率%」÷ 100。存公布值、不以口數自己重算，跟官網數字一致。
+- **區間上限一個月**：超過回 `alert("日期時間錯誤 DateTime error")`（HTTP 200 + HTML）；
+  **休市回只有表頭的 CSV**（不是 alert）；每列比表頭多一個尾逗號（以 `index_col=False` 讀）。
+- **歷史完整**：2001-12（TXO 上市）起都查得到，沒有 VIX／期貨法人那種保留期限。當日 17:47 已有當日資料。
+- **daily**：`market_daily` 台指 VIX 之後的子來源，每天 1 次請求；失敗或期交所沒有該日只讓這欄不寫並印
+  `臺指選擇權 P/C 比取得失敗：…`。`--date` 與一般區間回補同樣會寫；`--backfill-stocks` 不動 `market_daily`。
+
+#### 一次性回補（tools/backfill_pc_ratio.py）
+
+```bash
+# 預設只模擬：印目標 DB host、範圍、請求數、將寫入天數、對不上的日期、失敗段
+python tools/backfill_pc_ratio.py
+# 確認目標 DB 後才寫
+python tools/backfill_pc_ratio.py --apply
+# 補 daily 失敗留下的 NULL：縮小範圍
+python tools/backfill_pc_ratio.py --start 2026-12-01 --end 2026-12-09 --apply
+```
+
+- **範圍**：預設 `market_daily` 最早～最晚日；`--start`／`--end` 縮小時取區間內的 DB 最早～最晚日。
+- **請求數**：每個日曆月 1 次（2022-01 至今約 60 次）。某段失敗 → 印出該段、其餘照寫，重跑即可補上。
+- **只 UPDATE 已存在的列、不 INSERT**（理由同 `--backfill-futures-oi`）。非 `NULL` 直接覆寫（歷史值是最終值）。
+- 目標 DB 取 `DATABASE_URL`（已 export 的優先，沒有才讀 `.env`）。結果冪等，可重複執行。
+- **先建欄再跑**：這支不建欄。目標 DB 要先跑過一次新版 `tw-stock-rawdata`（啟動時的 `init_schema` 會加欄）；
+  欄位不在時，模擬與 `--apply` 都會在打期交所之前直接停下。
+
 ### 一次性補 market_daily 的 NULL 欄位（tools/backfill_market_nulls.py）
 
 補 `market_daily` 裡還是 `NULL` 的格子，**只補 NULL、不覆蓋、不 INSERT**（每列只帶目前是 NULL 的欄位進
@@ -479,7 +514,7 @@ python tools/backfill_market_nulls.py --only day-trade --apply # TWSE 逐日，�
 - **TWSE 限流**：要補的日期在 `market_daily` 已有列 = 確定是交易日，所以連續 3 次抓不到就當成限流、停下來。
   每 20 天寫入一次，中斷（含 Ctrl-C）前已抓到的會先寫進去；重跑只補剩下的 NULL。
 - 模擬模式下 TWSE 逐日組不發請求（只印天數與預估時間），`txf` 會打 1 次 FinMind 以列出覆蓋情況。
-- 不處理的欄位有 NULL 時會列出來：`tw_vix_close` 走 `tools/backfill_vix_history.py`；
+- 不處理的欄位有 NULL 時會列出來：`tw_vix_close` 走 `tools/backfill_vix_history.py`；`txo_pc_oi_ratio` 走 `tools/backfill_pc_ratio.py`；
   `margin_balance_change` 在 DB 第一天（沒有前一交易日）是刻意的 NULL，不補。
 - 目標 DB 取 `DATABASE_URL`（已 export 的優先，沒有才讀 `.env`）。結果冪等。
 

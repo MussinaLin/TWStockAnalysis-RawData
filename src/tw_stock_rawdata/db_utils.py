@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Iterable
 from contextlib import contextmanager
 import math
 from decimal import Decimal
 
 import pandas as pd
+import psycopg
 
 from .db import ensure_partition, get_pool
 
@@ -532,6 +534,8 @@ _FUTURES_OI_COLS = [
 
 # 台指 VIX 收盤值（欄名 → PG 型別，給 _update_market_columns_batch 的 cast 用）。
 _VIX_COL_TYPES: dict[str, str] = {"tw_vix_close": "numeric"}
+# 臺指選擇權未平倉 P/C 比（小數）。
+_PC_RATIO_COL_TYPES: dict[str, str] = {"txo_pc_oi_ratio": "numeric"}
 
 # 上市大盤當沖統計 6 欄（順序同 sources._DAY_TRADE_FIELDS）：股數／金額 bigint、占比 numeric。
 _DAY_TRADE_COL_TYPES: dict[str, str] = {
@@ -560,7 +564,8 @@ def upsert_market_daily(database_url: str, trade_date: dt.date, data: dict) -> N
         data: dict with keys: taiex_open, taiex_high, taiex_low, taiex_close,
               total_volume, margin_balance, margin_balance_change, foreign_net,
               以及 `_FUTURES_OI_COLS` 的台指期未平倉欄、`_VIX_COL_TYPES` 的台指 VIX 欄、
-              `_DAY_TRADE_COL_TYPES` 的當沖統計欄、`_MINI_FUTURES_OI_COLS` 的小台／微台未平倉欄。
+              `_DAY_TRADE_COL_TYPES` 的當沖統計欄、`_MINI_FUTURES_OI_COLS` 的小台／微台未平倉欄、
+              `_PC_RATIO_COL_TYPES` 的臺指選擇權 P/C 比欄。
     """
     row = {"trade_date": trade_date, **data}
     cols = [
@@ -570,6 +575,7 @@ def upsert_market_daily(database_url: str, trade_date: dt.date, data: dict) -> N
         *_VIX_COL_TYPES,
         *_DAY_TRADE_COL_TYPES,
         *_MINI_FUTURES_OI_COLS,
+        *_PC_RATIO_COL_TYPES,
     ]
     # Only include columns that exist in data
     row = {c: row.get(c) for c in cols}
@@ -645,6 +651,18 @@ def update_market_vix_batch(
     return _update_market_columns_batch(database_url, _VIX_COL_TYPES, updates)
 
 
+def update_market_pc_ratio_batch(
+    database_url: str,
+    updates: list[tuple[dt.date, dict]],
+) -> int:
+    """批次覆寫 market_daily 的臺指選擇權未平倉 P/C 比（tools/backfill_pc_ratio.py 用）。
+
+    只 UPDATE 已存在的 row、不 INSERT，理由同 `update_market_futures_oi_batch`。
+    updates 的 data_dict 鍵為 `txo_pc_oi_ratio`。
+    """
+    return _update_market_columns_batch(database_url, _PC_RATIO_COL_TYPES, updates)
+
+
 def update_market_day_trade_batch(
     database_url: str,
     updates: list[tuple[dt.date, dict]],
@@ -714,6 +732,22 @@ def load_market_dates_in_range(
             (start, end),
         ).fetchall()
     return {r[0] for r in rows}
+
+
+def load_missing_market_columns(database_url: str, cols: Iterable[str]) -> list[str]:
+    """cols 裡 market_daily 還沒有的欄位（依 cols 順序）。
+
+    一次性回補 script 用：欄位由 tw-stock-rawdata 的 init_schema 建立，script 不建欄，
+    先檢查才不會模擬顯示可寫、--apply 打完期交所請求後才因欄位不存在失敗。
+    """
+    with psycopg.connect(database_url) as conn:
+        conn.read_only = True
+        rows = conn.execute(
+            "SELECT column_name FROM information_schema.columns"
+            " WHERE table_schema = current_schema() AND table_name = 'market_daily'"
+        ).fetchall()
+    existing = {r[0] for r in rows}
+    return [c for c in cols if c not in existing]
 
 
 def find_prev_market_trade_date(

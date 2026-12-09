@@ -160,6 +160,16 @@ class TestUpsertMarketDaily:
         assert "tw_vix_close = COALESCE(EXCLUDED.tw_vix_close, market_daily.tw_vix_close)" in sql
 
 
+    def test_pc_ratio_column_is_written_with_coalesce(self, monkeypatch) -> None:
+        cur, _ = _pool(monkeypatch)
+        db_utils.upsert_market_daily(URL, dt.date(2026, 12, 9), {"txo_pc_oi_ratio": 0.5261})
+        sql, params = cur.executed[0]
+        assert params["txo_pc_oi_ratio"] == 0.5261
+        assert (
+            "txo_pc_oi_ratio = COALESCE(EXCLUDED.txo_pc_oi_ratio, market_daily.txo_pc_oi_ratio)"
+            in sql
+        )
+
     def test_day_trade_columns_are_written_with_coalesce(self, monkeypatch) -> None:
         cur, _ = _pool(monkeypatch)
         db_utils.upsert_market_daily(
@@ -252,6 +262,21 @@ class TestUpdateMarketVixBatch:
         assert "tw_vix_close = COALESCE(v.tw_vix_close, t.tw_vix_close)" in sql
         assert "INSERT" not in sql
         assert params == [dt.date(2026, 11, 20), 52.13]
+        assert conn.committed
+
+
+class TestUpdateMarketPcRatioBatch:
+    def test_updates_pc_ratio_as_numeric_without_insert(self, monkeypatch) -> None:
+        cur, conn = _pool(monkeypatch, rowcounts=[1])
+        n = db_utils.update_market_pc_ratio_batch(
+            URL, [(dt.date(2026, 12, 9), {"txo_pc_oi_ratio": 0.5261})]
+        )
+        assert n == 1
+        sql, params = cur.executed[0]
+        assert "(%s::date, %s::numeric)" in sql
+        assert "txo_pc_oi_ratio = COALESCE(v.txo_pc_oi_ratio, t.txo_pc_oi_ratio)" in sql
+        assert "INSERT" not in sql
+        assert params == [dt.date(2026, 12, 9), 0.5261]
         assert conn.committed
 
 

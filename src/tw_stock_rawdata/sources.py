@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import functools
 import io
@@ -53,6 +54,8 @@ TAIFEX_FUT_CONTRACTS_DOWN_URL = "https://www.taifex.com.tw/cht/3/futContractsDat
 # 期交所「期貨每日交易行情」CSV 下載（全市場未沖銷契約數）。區間上限約一個月；休市回只有表頭的 CSV，
 # 見 fetch_taifex_fut_daily_report。
 TAIFEX_FUT_DAILY_REPORT_URL = "https://www.taifex.com.tw/cht/3/futDataDown"
+# 臺指選擇權 Put/Call 比下載（一次最多查一個月）。
+TAIFEX_PC_RATIO_DOWN_URL = "https://www.taifex.com.tw/cht/3/pcRatioDown"
 # 台指 VIX：daily 用當日檔（收盤後即有 13:45 列），回補用月檔（只保留近 4 個月）。
 TAIFEX_VIX_DAILY_URL = "https://www.taifex.com.tw/cht/7/getVixData"
 TAIFEX_VIX_MONTH_URL = (
@@ -1386,6 +1389,21 @@ MINI_FUTURES: tuple[MiniFuture, ...] = (
 )
 
 
+def month_chunks(start: dt.date, end: dt.date) -> list[tuple[dt.date, dt.date]]:
+    """把 [start, end] 按日曆月切段（首尾截到區間內），每段不超過期交所端點的一個月上限。
+
+    期交所「期貨每日交易行情」與「臺指選擇權 Put/Call 比」下載都一次最多查一個月，回補時共用。
+    """
+    chunks: list[tuple[dt.date, dt.date]] = []
+    lo = start
+    while lo <= end:
+        month_end = lo.replace(day=calendar.monthrange(lo.year, lo.month)[1])
+        hi = min(month_end, end)
+        chunks.append((lo, hi))
+        lo = hi + dt.timedelta(days=1)
+    return chunks
+
+
 def _taifex_csv_text(
     content: bytes, start: dt.date, end: dt.date, range_hint: str
 ) -> str:
@@ -1474,6 +1492,34 @@ def fetch_taifex_fut_daily_report(
         "queryEndDate": end.strftime("%Y/%m/%d"),
     }
     response = session.post(TAIFEX_FUT_DAILY_REPORT_URL, data=data, timeout=30)
+    response.raise_for_status()
+    text = _taifex_csv_text(
+        response.content, start, end, f"該端點一次最多查一個月（{start} ~ {end}）"
+    )
+    return pd.read_csv(io.StringIO(text), dtype=str, index_col=False)
+
+
+@_retry_on_transient
+def fetch_taifex_pc_ratio(
+    session: requests.Session,
+    start: dt.date,
+    end: dt.date,
+) -> pd.DataFrame:
+    """抓臺指選擇權（TXO）在 [start, end] 的 Put/Call 比，回傳原始字串表（每個交易日 1 列）。
+
+    欄位：日期、賣權成交量、買權成交量、買賣權成交量比率%、賣權未平倉量、買權未平倉量、
+    買賣權未平倉量比率%。比率是百分比（52.61 = 52.61%）。歷史從 2001-12（TXO 上市）起都有。
+
+    - 區間上限一個月，超過回「日期時間錯誤」alert → DataUnavailableError。
+    - 休市日**不回 alert**，回只有表頭的 CSV → 空 DataFrame（由 prepare 當成沒有該日）。
+    - 每列比表頭多一個尾逗號，必須 `index_col=False`，否則整列錯位。
+    """
+    data = {
+        "down_type": "",
+        "queryStartDate": start.strftime("%Y/%m/%d"),
+        "queryEndDate": end.strftime("%Y/%m/%d"),
+    }
+    response = session.post(TAIFEX_PC_RATIO_DOWN_URL, data=data, timeout=30)
     response.raise_for_status()
     text = _taifex_csv_text(
         response.content, start, end, f"該端點一次最多查一個月（{start} ~ {end}）"

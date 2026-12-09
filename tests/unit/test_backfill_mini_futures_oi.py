@@ -83,7 +83,10 @@ def test_main_stops_before_fetching_when_columns_missing(monkeypatch) -> None:
     monkeypatch.setattr(script, "load_dotenv", lambda *a, **k: None)
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@example.invalid:5432/db")
     monkeypatch.setattr("sys.argv", ["backfill_mini_futures_oi.py"])
-    monkeypatch.setattr(script, "load_missing_mini_columns", lambda url: ["mtx_market_oi", "tmf_market_oi"])
+    monkeypatch.setattr(
+        script, "load_missing_market_columns",
+        lambda url, cols: ["mtx_market_oi", "tmf_market_oi"],
+    )
     monkeypatch.setattr(script, "load_market_dates_in_range", boom)
     monkeypatch.setattr(script, "build_session", boom)
     monkeypatch.setattr(script, "close_pool", lambda: None)

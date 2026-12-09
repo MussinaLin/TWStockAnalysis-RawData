@@ -68,6 +68,7 @@ from .prepare import (
     prepare_twse_mi_index,
     prepare_taifex_inst_long_short,
     prepare_taifex_market_oi,
+    prepare_taifex_pc_ratio,
     prepare_taifex_txf_oi,
 )
 from .price_limit import calc_limits, is_etf
@@ -79,6 +80,7 @@ from .sources import (
     MINI_FUTURES,
     fetch_taifex_fut_daily_report,
     fetch_taifex_fut_institutional,
+    fetch_taifex_pc_ratio,
     fetch_taifex_txf_institutional,
     fetch_taifex_vix_close,
     fetch_taifex_vix_month,
@@ -3139,7 +3141,7 @@ def _update_etf_daily(
 def _fetch_and_upsert_market_daily(
     session: requests.Session, date: dt.date, config: AppConfig
 ) -> None:
-    """Fetch TAIEX OHLC, volume, foreign net, margin, 台指期三大法人未平倉, 小台／微台未平倉, 台指 VIX, 上市當沖統計 and upsert to market_daily."""
+    """Fetch TAIEX OHLC, volume, foreign net, margin, 台指期三大法人未平倉, 小台／微台未平倉, 台指 VIX, 臺指選擇權 P/C 比, 上市當沖統計 and upsert to market_daily."""
     market_data: dict = {}
 
     # 每個子來源失敗都要印 log（README「來源失敗一律印 log」）：這些欄位寫成 NULL 之後
@@ -3216,6 +3218,17 @@ def _fetch_and_upsert_market_daily(
         market_data["tw_vix_close"] = fetch_taifex_vix_close(session, date)
     except (DataUnavailableError, requests.RequestException) as exc:
         print(f"  台指 VIX 取得失敗：{exc}")
+
+    # 期交所臺指選擇權未平倉 Put/Call 比（17:47 已有當日資料）。休市回只有表頭的 CSV，
+    # 走「沒有該日」。
+    try:
+        pc_map = prepare_taifex_pc_ratio(fetch_taifex_pc_ratio(session, date, date))
+        if date in pc_map:
+            market_data.update(pc_map[date])
+        else:
+            print(f"  臺指選擇權 P/C 比取得失敗：期交所沒有 {date}")
+    except (DataUnavailableError, requests.RequestException) as exc:
+        print(f"  臺指選擇權 P/C 比取得失敗：{exc}")
 
     # TWSE 上市大盤當沖統計（TWTB4U）。這裡寫的是 D 日初版，最終值由 daily 的
     # _settle_market_day_trade 在 3 個交易日後重抓校正；D 當晚尚未公布時也由它補上。
