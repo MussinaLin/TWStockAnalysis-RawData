@@ -1264,6 +1264,35 @@ def prepare_taifex_market_oi(
     return out
 
 
+_TAIFEX_PC_DATE_COL = "日期"
+_TAIFEX_PC_OI_RATIO_COL = "買賣權未平倉量比率%"
+
+
+def prepare_taifex_pc_ratio(df: pd.DataFrame) -> dict[dt.date, dict[str, float]]:
+    """把期交所臺指選擇權 Put/Call 比 CSV 轉成 {date: {"txo_pc_oi_ratio": 小數}}。
+
+    只取未平倉 P/C 比，百分比轉小數（52.61 → 0.5261）。比率解析不出來（`-`、空白）的日期
+    不出現；只有表頭（休市）→ 空 dict。表頭缺欄或日期認不得丟 DataUnavailableError。
+    """
+    df = df.rename(columns=lambda c: str(c).strip())
+    missing = [c for c in (_TAIFEX_PC_DATE_COL, _TAIFEX_PC_OI_RATIO_COL) if c not in df.columns]
+    if missing:
+        raise DataUnavailableError(f"期交所 Put/Call 比 CSV 表頭缺少欄位：{'、'.join(missing)}")
+
+    out: dict[dt.date, dict[str, float]] = {}
+    for _, row in df.iterrows():
+        ratio = _clean_number(row[_TAIFEX_PC_OI_RATIO_COL])
+        if ratio is None:
+            continue
+        date = _parse_date_any(str(row[_TAIFEX_PC_DATE_COL]))
+        if date is None:
+            raise DataUnavailableError(
+                f"期交所 Put/Call 比 CSV 日期無法解析：{row[_TAIFEX_PC_DATE_COL]!r}"
+            )
+        out[date] = {"txo_pc_oi_ratio": round(ratio / 100, 4)}
+    return out
+
+
 # ---------------------------------------------------------------------------
 # ETF 規模（TWSE MIS all_etf.txt）
 # ---------------------------------------------------------------------------
