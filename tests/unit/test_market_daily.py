@@ -78,9 +78,17 @@ def _mini_report_df(commodity_id: str, date_str: str = "2026/08/21") -> pd.DataF
     ])
 
 
+def _pc_ratio_df(date_str: str = "2026/08/21") -> pd.DataFrame:
+    """fetch_taifex_pc_ratio 的原始字串表（只放 prepare 會讀的欄）。"""
+    return pd.DataFrame([{"日期": date_str, "買賣權未平倉量比率%": "52.61"}])
+
+
 @pytest.fixture
 def wiring(monkeypatch):
-    calls = {"upserts": [], "corrections": [], "taifex": [], "mini_inst": [], "mini_report": []}
+    calls = {
+        "upserts": [], "corrections": [], "taifex": [], "mini_inst": [], "mini_report": [],
+        "pc_ratio": [],
+    }
     monkeypatch.setattr(run, "fetch_twse_taiex_ohlc", lambda s, d: {DATE: dict(OHLC)})
     monkeypatch.setattr(run, "fetch_twse_market_volume", lambda s, d: {DATE: 123456})
     monkeypatch.setattr(run, "fetch_twse_foreign_net", lambda s, d: -5000)
@@ -107,6 +115,12 @@ def wiring(monkeypatch):
     monkeypatch.setattr(run, "fetch_taifex_fut_daily_report", fake_mini_report)
     monkeypatch.setattr(run, "fetch_taifex_vix_close", lambda s, d: 52.13)
     monkeypatch.setattr(run, "fetch_twse_day_trade", lambda s, d: dict(DAY_TRADE))
+
+    def fake_pc_ratio(session, start, end):
+        calls["pc_ratio"].append((start, end))
+        return _pc_ratio_df()
+
+    monkeypatch.setattr(run, "fetch_taifex_pc_ratio", fake_pc_ratio)
 
     def fake_correct(url, date, prev_balance):
         calls["corrections"].append((date, prev_balance))
@@ -191,6 +205,32 @@ class TestHappyPath:
         assert data["taiex_close"] == 24100.0
         assert "台指 VIX 取得失敗：x" in capsys.readouterr().out
 
+    def test_pc_ratio_merged_into_same_upsert(self, wiring) -> None:
+        run._fetch_and_upsert_market_daily(None, DATE, CONFIG)
+        assert _written(wiring)["txo_pc_oi_ratio"] == 0.5261
+        assert wiring["pc_ratio"] == [(DATE, DATE)]
+
+    def test_pc_ratio_failure_is_logged_and_keeps_others(self, monkeypatch, capsys, wiring) -> None:
+        def fail(session, start, end):
+            raise DataUnavailableError("x")
+
+        monkeypatch.setattr(run, "fetch_taifex_pc_ratio", fail)
+        run._fetch_and_upsert_market_daily(None, DATE, CONFIG)
+        data = _written(wiring)
+        assert "txo_pc_oi_ratio" not in data
+        assert data["taiex_close"] == 24100.0
+        assert "臺指選擇權 P/C 比取得失敗：x" in capsys.readouterr().out
+
+    def test_pc_ratio_without_target_date_is_logged(self, monkeypatch, capsys, wiring) -> None:
+        monkeypatch.setattr(
+            run, "fetch_taifex_pc_ratio",
+            lambda s, a, b: pd.DataFrame(columns=["日期", "買賣權未平倉量比率%"]),
+        )
+        run._fetch_and_upsert_market_daily(None, DATE, CONFIG)
+        data = _written(wiring)
+        assert "txo_pc_oi_ratio" not in data
+        assert f"臺指選擇權 P/C 比取得失敗：期交所沒有 {DATE}" in capsys.readouterr().out
+
     def test_day_trade_merged_into_same_upsert(self, wiring) -> None:
         run._fetch_and_upsert_market_daily(None, DATE, CONFIG)
         data = _written(wiring)
@@ -254,6 +294,7 @@ class TestPartialFailureIsolation:
             ("fetch_taifex_fut_daily_report", DataUnavailableError("x")),
             ("fetch_taifex_vix_close", DataUnavailableError("x")),
             ("fetch_twse_day_trade", DataUnavailableError("x")),
+            ("fetch_taifex_pc_ratio", DataUnavailableError("x")),
         ]:
             # exc 綁進預設參數：直接閉包會晚綁定，每個來源都丟最後一個例外。
             monkeypatch.setattr(

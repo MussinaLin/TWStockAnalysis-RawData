@@ -132,3 +132,16 @@ def test_mini_futures_oi_column_has_online_migration(col: str) -> None:
     assert re.search(
         rf"ALTER TABLE market_daily ADD COLUMN IF NOT EXISTS {col}\s+BIGINT;", _SCHEMA_SQL
     )
+
+
+def test_pc_ratio_column_in_create_table() -> None:
+    assert re.search(
+        r"^\s*txo_pc_oi_ratio\s+NUMERIC\(6,4\),", _create_table_body("market_daily"), re.M
+    )
+
+
+def test_pc_ratio_column_has_online_migration() -> None:
+    assert re.search(
+        r"ALTER TABLE market_daily ADD COLUMN IF NOT EXISTS txo_pc_oi_ratio\s+NUMERIC\(6,4\);",
+        _SCHEMA_SQL,
+    )

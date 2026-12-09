@@ -150,6 +150,7 @@ CREATE TABLE IF NOT EXISTS market_daily (
     tmf_market_oi              BIGINT,
     tmf_inst_long_oi           BIGINT,
     tmf_inst_short_oi          BIGINT,
+    txo_pc_oi_ratio            NUMERIC(6,4),
     created_time          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_time          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -188,6 +189,9 @@ ALTER TABLE market_daily ADD COLUMN IF NOT EXISTS mtx_inst_short_oi BIGINT;
 ALTER TABLE market_daily ADD COLUMN IF NOT EXISTS tmf_market_oi     BIGINT;
 ALTER TABLE market_daily ADD COLUMN IF NOT EXISTS tmf_inst_long_oi  BIGINT;
 ALTER TABLE market_daily ADD COLUMN IF NOT EXISTS tmf_inst_short_oi BIGINT;
+-- txo_pc_oi_ratio：臺指選擇權（TXO）未平倉 Put/Call 比（賣權 ÷ 買權未平倉量），期交所公布值，
+-- 存小數（52.61% → 0.5261）。daily 取期交所 pcRatioDown；歷史用 tools/backfill_pc_ratio.py 回補。
+ALTER TABLE market_daily ADD COLUMN IF NOT EXISTS txo_pc_oi_ratio NUMERIC(6,4);
 
 -- stock_holder_percent (大戶 / 散戶持股佔比)
 -- 資料來源：TDCC 集保戶股權分散表，每週更新一次（trade_date 為週五結算日）。
