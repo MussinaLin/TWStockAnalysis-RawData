@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Iterable
 from contextlib import contextmanager
 import math
 from decimal import Decimal
 
 import pandas as pd
+import psycopg
 
 from .db import ensure_partition, get_pool
 
@@ -714,6 +716,22 @@ def load_market_dates_in_range(
             (start, end),
         ).fetchall()
     return {r[0] for r in rows}
+
+
+def load_missing_market_columns(database_url: str, cols: Iterable[str]) -> list[str]:
+    """cols 裡 market_daily 還沒有的欄位（依 cols 順序）。
+
+    一次性回補 script 用：欄位由 tw-stock-rawdata 的 init_schema 建立，script 不建欄，
+    先檢查才不會模擬顯示可寫、--apply 打完期交所請求後才因欄位不存在失敗。
+    """
+    with psycopg.connect(database_url) as conn:
+        conn.read_only = True
+        rows = conn.execute(
+            "SELECT column_name FROM information_schema.columns"
+            " WHERE table_schema = current_schema() AND table_name = 'market_daily'"
+        ).fetchall()
+    existing = {r[0] for r in rows}
+    return [c for c in cols if c not in existing]
 
 
 def find_prev_market_trade_date(

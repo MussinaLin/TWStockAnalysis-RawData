@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import functools
 import io
@@ -1384,6 +1385,21 @@ MINI_FUTURES: tuple[MiniFuture, ...] = (
     MiniFuture("mtx", "小台", "MXF", "MTX", "小型臺指期貨"),
     MiniFuture("tmf", "微台", "TMF", "TMF", "微型臺指期貨"),
 )
+
+
+def month_chunks(start: dt.date, end: dt.date) -> list[tuple[dt.date, dt.date]]:
+    """把 [start, end] 按日曆月切段（首尾截到區間內），每段不超過期交所端點的一個月上限。
+
+    期交所「期貨每日交易行情」與「臺指選擇權 Put/Call 比」下載都一次最多查一個月，回補時共用。
+    """
+    chunks: list[tuple[dt.date, dt.date]] = []
+    lo = start
+    while lo <= end:
+        month_end = lo.replace(day=calendar.monthrange(lo.year, lo.month)[1])
+        hi = min(month_end, end)
+        chunks.append((lo, hi))
+        lo = hi + dt.timedelta(days=1)
+    return chunks
 
 
 def _taifex_csv_text(

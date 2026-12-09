@@ -21,14 +21,12 @@ daily 只寫當天；歷史用這支補：
 from __future__ import annotations
 
 import argparse
-import calendar
 import datetime as dt
 import os
 from pathlib import Path
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-import psycopg
 import requests
 from dotenv import load_dotenv
 
@@ -36,6 +34,7 @@ from tw_stock_rawdata.db import close_pool
 from tw_stock_rawdata.db_utils import (
     _MINI_FUTURES_OI_COLS,
     load_market_dates_in_range,
+    load_missing_market_columns,
     update_market_mini_futures_oi_batch,
 )
 from tw_stock_rawdata.prepare import prepare_taifex_inst_long_short, prepare_taifex_market_oi
@@ -45,23 +44,13 @@ from tw_stock_rawdata.sources import (
     build_session,
     fetch_taifex_fut_daily_report,
     fetch_taifex_fut_institutional,
+    month_chunks,
 )
 
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 TMF_LISTING_DATE = dt.date(2024, 7, 29)
 _EARLIEST = dt.date(1990, 1, 1)
 
-
-def month_chunks(start: dt.date, end: dt.date) -> list[tuple[dt.date, dt.date]]:
-    """把 [start, end] 按日曆月切段（首尾截到區間內），每段不超過期交所行情的一個月上限。"""
-    chunks: list[tuple[dt.date, dt.date]] = []
-    lo = start
-    while lo <= end:
-        month_end = lo.replace(day=calendar.monthrange(lo.year, lo.month)[1])
-        hi = min(month_end, end)
-        chunks.append((lo, hi))
-        lo = hi + dt.timedelta(days=1)
-    return chunks
 
 
 def floor_for(prefix: str, today: dt.date) -> dt.date:
@@ -94,17 +83,6 @@ def merge_updates(
     return sorted(merged.items()), sorted(extra)
 
 
-def load_missing_mini_columns(database_url: str) -> list[str]:
-    """market_daily 還沒有的小台／微台欄位（DB 還沒跑過新版 init_schema 時非空）。"""
-    with psycopg.connect(database_url) as conn:
-        conn.read_only = True
-        rows = conn.execute(
-            "SELECT column_name FROM information_schema.columns"
-            " WHERE table_schema = current_schema() AND table_name = 'market_daily'"
-        ).fetchall()
-    existing = {r[0] for r in rows}
-    return [c for c in _MINI_FUTURES_OI_COLS if c not in existing]
-
 
 def _fmt(dates: list[dt.date], limit: int = 10) -> str:
     shown = "、".join(map(str, dates[:limit]))
@@ -132,7 +110,7 @@ def main() -> None:
 
     # 欄位由 tw-stock-rawdata 的 init_schema 建立；這支不建欄。先檢查，免得模擬顯示可寫、
     # --apply 打完幾十次期交所請求後才因欄位不存在失敗。
-    missing = load_missing_mini_columns(database_url)
+    missing = load_missing_market_columns(database_url, _MINI_FUTURES_OI_COLS)
     if missing:
         raise SystemExit(
             f"market_daily 缺少欄位 {'、'.join(missing)}：先在這個 DB 跑一次新版 tw-stock-rawdata"
