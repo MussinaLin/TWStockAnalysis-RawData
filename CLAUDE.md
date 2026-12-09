@@ -44,6 +44,7 @@ tw-stock-rawdata --dahu               # 每週：大戶/散戶持股佔比 + etf
 python tools/backfill_etf_month_aum.py [--apply]  # 一次性：ETF 近 12 個月月底規模（e添富，只補 NULL）
 python tools/backfill_mini_futures_oi.py [--start YYYY-MM-DD] [--apply]  # 一次性：小台／微台未平倉 6 欄（只 UPDATE）
 python tools/backfill_twse_insti.py --start ... --end ... [--apply]  # 一次性：以 T86 重寫上市個股三大法人 4 欄（只 UPDATE）
+python tools/backfill_pc_ratio.py [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--apply]  # 臺指選擇權未平倉 P/C 比（只 UPDATE；也用來補 daily 漏的日子）
 
 # 測試
 pytest tests/unit/
@@ -68,7 +69,7 @@ PG infra（docker compose）由下游 `TWStockAnalysis` repo 擁有；本 repo �
   含處置股註記 `is_disposition` / `disposition_match_minutes`（語意見 README）
 - `market_daily` — 大盤每日行情（trade_date PK），含台指期（大台）三大法人未平倉淨額 `txf_*`、
   台指 VIX 收盤值 `tw_vix_close`、上市大盤當沖統計 `day_trade_*`、小台／微台全市場與三大法人多空單
-  未平倉 `mtx_*`／`tmf_*`（原始口數，散戶多空比由下游算）
+  未平倉 `mtx_*`／`tmf_*`（原始口數，散戶多空比由下游算）、臺指選擇權未平倉 P/C 比 `txo_pc_oi_ratio`（小數）
 - `stock_holder_percent` — 每週大戶／散戶持股佔比（`--dahu`，TDCC）
 - `etfs` — 要追蹤的 ETF 清單（手動維護）；`etf_daily` — ETF 每日規模（daily，MIS 快照）
   與每週受益人數（`--dahu`），PK `(symbol, trade_date)`，一列可能只有部分欄位

@@ -65,6 +65,7 @@ HANDLED = {*DAY_TRADE_COLS, *TXF_COLS, *FOREIGN_NET_COLS}
 # 不由這支處理的欄位，NULL 時提示該走哪裡。
 _UNHANDLED_HINT = {
     "tw_vix_close": "用 tools/backfill_vix_history.py",
+    "txo_pc_oi_ratio": "用 tools/backfill_pc_ratio.py",
     "margin_balance_change": "DB 第一天沒有前一交易日時是刻意的 NULL（correct_prev_margin_balance）",
 }
 
