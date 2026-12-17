@@ -27,7 +27,7 @@ def _args(**kw) -> argparse.Namespace:
     base = {
         "date": None, "backfill_start": None, "backfill_end": None,
         "backfill_stocks": None, "backfill_limits": False,
-        "backfill_disposition": False, "backfill_trust_holding": False,
+        "backfill_disposition": False, "backfill_holding_pct": False,
         "backfill_margin": False, "backfill_futures_oi": False, "backfill_vix": False,
         "update_shares": False, "dahu": False,
         "force": False, "stocks": None, "from_date": None, "to_date": None,
@@ -52,7 +52,7 @@ def spies(monkeypatch):
     monkeypatch.setattr(run, "_dahu_command", spy("dahu"))
     monkeypatch.setattr(run, "_backfill_limits_command", spy("backfill_limits"))
     monkeypatch.setattr(run, "_backfill_disposition_command", spy("backfill_disposition"))
-    monkeypatch.setattr(run, "_backfill_trust_holding_command", spy("backfill_trust_holding"))
+    monkeypatch.setattr(run, "_backfill_holding_pct_command", spy("backfill_holding_pct"))
     monkeypatch.setattr(run, "_backfill_margin_command", spy("backfill_margin"))
     monkeypatch.setattr(run, "_backfill_futures_oi_command", spy("backfill_futures_oi"))
     monkeypatch.setattr(run, "_backfill_vix_command", spy("backfill_vix"))
@@ -105,7 +105,7 @@ class TestSubcommandRouting:
         ("dahu", "dahu"),
         ("backfill_limits", "backfill_limits"),
         ("backfill_disposition", "backfill_disposition"),
-        ("backfill_trust_holding", "backfill_trust_holding"),
+        ("backfill_holding_pct", "backfill_holding_pct"),
         ("backfill_margin", "backfill_margin"),
         ("backfill_futures_oi", "backfill_futures_oi"),
         ("backfill_vix", "backfill_vix"),

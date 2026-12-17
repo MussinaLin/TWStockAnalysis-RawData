@@ -35,7 +35,7 @@ tw-stock-rawdata --backfill-start 2025-08-01 --backfill-end 2025-10-15
 tw-stock-rawdata --backfill-stocks 2330,2317 --backfill-start ... --backfill-end ...
 tw-stock-rawdata --backfill-start ... --backfill-end ... --force  # 強制覆蓋
 tw-stock-rawdata --backfill-disposition --backfill-start ... --backfill-end ...  # 只回補處置股註記
-tw-stock-rawdata --backfill-trust-holding --backfill-start ... --backfill-end ...  # 只回補投信持股比例
+tw-stock-rawdata --backfill-holding-pct --backfill-start ... --backfill-end ...  # 只回補外資／法人／投信持股比例（覆寫既有值）
 tw-stock-rawdata --backfill-margin --backfill-start ... --backfill-end ...  # 只回補融資融券（交易所逐日整批；餘額以隔日前日餘額為準）
 tw-stock-rawdata --backfill-futures-oi --backfill-start ... --backfill-end ...  # 只回補台指期三大法人未平倉（期交所整段 1 發、只近三年）
 tw-stock-rawdata --backfill-vix --backfill-start ... --backfill-end ...  # 只回補台指 VIX（期交所月檔每月 1 發、只近 4 個月）

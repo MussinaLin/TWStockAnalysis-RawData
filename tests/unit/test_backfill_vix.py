@@ -125,7 +125,7 @@ def test_backfill_stocks_and_date_are_ignored_with_warning(backfill, capsys) -> 
 def test_is_not_daily_mode() -> None:
     args = argparse.Namespace(
         date=None, backfill_start=None, backfill_end=None, backfill_stocks=None,
-        backfill_limits=False, backfill_disposition=False, backfill_trust_holding=False,
+        backfill_limits=False, backfill_disposition=False, backfill_holding_pct=False,
         backfill_margin=False, backfill_futures_oi=False, backfill_vix=True,
         update_shares=False, dahu=False,
     )

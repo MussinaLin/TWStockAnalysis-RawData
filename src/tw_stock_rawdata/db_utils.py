@@ -400,40 +400,56 @@ def update_disposition_batch(
     return n_updated
 
 
-def update_trust_holding_batch(
+_HOLDING_PCT_COLS = ("foreign_holding_pct", "insti_holding_pct", "trust_holding_pct")
+
+
+def update_holding_pct_batch(
     database_url: str,
-    updates: list[tuple[str, dt.date, float]],
+    updates: list[tuple[str, dt.date, float | None, float | None, float | None]],
 ) -> int:
-    """批次覆寫 stock_daily_raw 的 trust_holding_pct。
+    """批次覆寫 stock_daily_raw 的外資／法人／投信持股比例三欄。
 
     只 UPDATE 已存在的 row，不 INSERT：理由同 update_price_limits_batch —— 回補只有
-    這一欄有值，走 upsert 會 INSERT 出一批其餘欄位全 NULL 的半套 row。
+    這三欄有值，走 upsert 會 INSERT 出一批其餘欄位全 NULL 的半套 row。
+
+    逐欄 `COALESCE(新值, 既有值)`：算得出來就覆寫（既有值可能是錯的），值為 None
+    （算不出來）時保留既有值，不寫 NULL。三欄都沒變的列不 UPDATE（冪等重跑不送
+    no-op）；比對前先把新值轉成欄位精度 NUMERIC(8,4)——prepare 給到小數 6 位，不轉
+    的話同一個值每次都會被當成有變。
 
     Args:
         database_url: PostgreSQL connection string.
-        updates: list of (symbol, trade_date, trust_holding_pct)。算不出來的值由
-                 呼叫端濾掉，這裡不寫 NULL。
+        updates: list of (symbol, trade_date, foreign_holding_pct, insti_holding_pct,
+                 trust_holding_pct)。三欄都是 None 的列由呼叫端濾掉。
 
     Returns:
-        實際 UPDATE 成功的 row 數合計（不存在的 (symbol, trade_date) 不算）。
+        實際 UPDATE 的 row 數合計（不存在的 (symbol, trade_date) 與值沒變的列不算）。
     """
     if not updates:
         return 0
 
+    set_clause = ", ".join(f"{c} = COALESCE(v.{c}, t.{c})" for c in _HOLDING_PCT_COLS)
+    changed = " OR ".join(
+        f"t.{c} IS DISTINCT FROM COALESCE(v.{c}, t.{c})" for c in _HOLDING_PCT_COLS
+    )
     n_updated = 0
     with _connect(database_url) as conn:
         with conn.cursor() as cur:
             for start in range(0, len(updates), _BATCH_UPDATE_CHUNK):
                 chunk = updates[start:start + _BATCH_UPDATE_CHUNK]
                 values = ", ".join(
-                    ["(%s::varchar, %s::date, %s::numeric)"] * len(chunk)
+                    [
+                        "(%s::varchar, %s::date,"
+                        " %s::numeric(8,4), %s::numeric(8,4), %s::numeric(8,4))"
+                    ] * len(chunk)
                 )
                 sql = (
                     "UPDATE stock_daily_raw AS t"
-                    " SET trust_holding_pct = v.trust_holding_pct"
+                    f" SET {set_clause}"
                     f" FROM (VALUES {values})"
-                    " AS v(symbol, trade_date, trust_holding_pct)"
+                    f" AS v(symbol, trade_date, {', '.join(_HOLDING_PCT_COLS)})"
                     " WHERE t.symbol = v.symbol AND t.trade_date = v.trade_date"
+                    f" AND ({changed})"
                 )
                 cur.execute(sql, [x for row in chunk for x in row])
                 n_updated += cur.rowcount
@@ -447,7 +463,7 @@ def update_margin_batch(
 ) -> int:
     """批次覆寫 stock_daily_raw 的 9 個融資融券欄位（--backfill-margin 用）。
 
-    只 UPDATE 已存在的 row，不 INSERT：理由同 update_trust_holding_batch —— 回補只有
+    只 UPDATE 已存在的 row，不 INSERT：理由同 update_holding_pct_batch —— 回補只有
     這幾欄有值，走 upsert 會 INSERT 出一批其餘欄位全 NULL 的半套 row。
     新值為 NULL 的欄位保留舊值（COALESCE），與 upsert_daily_raw 的不變量一致：
     來源某欄解析失敗不可把已寫好的資料蓋成 NULL。
@@ -508,7 +524,7 @@ def load_symbols_in_range(
 ) -> list[str]:
     """回傳區間內在 stock_daily_raw 出現過的 symbol（去重、排序）。
 
-    給 --backfill-trust-holding 決定要回補哪些檔：用 DB 既有列而非 stocks.enabled，
+    給 --backfill-holding-pct 決定要回補哪些檔：用 DB 既有列而非 stocks.enabled，
     才涵蓋區間內有資料、但現在已停用的個股。
     """
     with _connect(database_url) as conn:

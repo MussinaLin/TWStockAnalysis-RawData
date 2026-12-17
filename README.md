@@ -66,8 +66,9 @@ tw-stock-rawdata --backfill-disposition --backfill-start 2025-01-01 --backfill-e
 tw-stock-rawdata --backfill-disposition --backfill-stocks 2330,2317 \
     --backfill-start 2025-01-01 --backfill-end 2026-08-12
 
-# 只回補投信持股比例（trust_holding_pct），可選 --backfill-stocks 限定股票
-tw-stock-rawdata --backfill-trust-holding --backfill-start 2024-01-02 --backfill-end 2026-09-14
+# 只回補外資／法人／投信持股比例（foreign / insti / trust_holding_pct），覆寫既有值，
+# 可選 --backfill-stocks 限定股票
+tw-stock-rawdata --backfill-holding-pct --backfill-start 2026-12-14 --backfill-end 2026-12-16
 
 # 只回補 9 個融資融券欄位（來源：交易所逐日整批），可選 --backfill-stocks 限定股票
 tw-stock-rawdata --backfill-margin --backfill-start 2026-04-07 --backfill-end 2026-05-28
@@ -227,19 +228,27 @@ MoneyDJ 法人持股頁（`zcl`），與三大法人買賣超是同一次請求�
   `{symbol} 法人持股取得失敗：{原因}`，不會靜默吞掉。
 - 網路錯誤與 HTTP 429 以 per-symbol 短窗口重試（同 MoneyDJ 融資融券，共 3 次、約 6 秒），
   請求之間另有 `MONEYDJ_MIN_INTERVAL` 間隔。「找不到表格」等 `DataUnavailableError` 不重試。
-- **daily 寫成 `NULL` 後沒有流程回頭補**（D-1 校正只補融資融券），只能手動回補。
+- **daily 寫成 `NULL` 後沒有流程回頭補**（D-1 校正只補融資融券），只能用
+  `--backfill-holding-pct` 手動回補（見下）。
   2026-12-14～16 曾因 429 讓兩邊各自缺一段、DEV／PROD 不一致。
 
 > **投信持股是估計值，不是官方數字**。交易所每天只公布外資持股；投信、自營商的
 > 「持股」是 MoneyDJ 從歷來買賣超累加推估的（推估值為負時照存，不修正）。
 > 適合看趨勢，不適合當精確持股使用。
 
-歷史資料可用 `--backfill-trust-holding` 回補：對區間內 DB 已有資料的個股（含現已停用者）
+歷史資料可用 `--backfill-holding-pct` 回補（原 `--backfill-trust-holding`，只回補投信
+一欄；2026-12 擴充成三欄後改名，舊名已移除）：對區間內 DB 已有資料的個股（含現已停用者）
 逐檔整段只打 1 次 MoneyDJ（請求數 = 檔數，與區間長短無關；實測 3 年一次查詢不截斷），
-只 `UPDATE` 已存在的 row、只寫這一欄，算不出來的日期跳過、不寫 `NULL`。支援
-`--backfill-stocks` 限定股票；某檔 MoneyDJ 失敗時繼續下一檔，收尾列出失敗代號供重跑。
-結果冪等，可重複執行，不需 `--force`。之後的新資料不必再回補：daily、一般區間回補、
-`--backfill-stocks` 都會寫這一欄。
+只 `UPDATE` 已存在的 row、只寫這三欄：
+
+- 算得出來的欄**覆寫既有值**（既有值可能是錯的）。
+- 算不出來的欄保留既有值、不寫 `NULL`；三欄都算不出來的日期整列跳過。
+- 三欄都沒變的列不 `UPDATE`；比對以欄位精度 `NUMERIC(8,4)` 為準。收尾的「共更新 N 列」
+  只算值真的有變的列。
+
+支援 `--backfill-stocks` 限定股票；某檔 MoneyDJ 失敗時繼續下一檔，收尾列出失敗代號供
+重跑。結果冪等，可重複執行，不需 `--force`。daily、一般區間回補、`--backfill-stocks`
+都會寫這三欄，只有 daily 抓取失敗（見上）留下的 `NULL` 需要用它補。
 
 ### 發行股數與週轉率（stocks.issued_shares / turnover_rate）
 

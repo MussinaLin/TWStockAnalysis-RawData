@@ -32,13 +32,13 @@ from .db_utils import (
     load_symbols_for_date,
     load_symbols_in_range,
     update_disposition_batch,
+    update_holding_pct_batch,
     update_prev_day_margin_batch,
     update_price_limits_batch,
     update_margin_batch,
     update_market_day_trade_batch,
     update_market_futures_oi_batch,
     update_market_vix_batch,
-    update_trust_holding_batch,
     upsert_daily_raw,
     upsert_etf_daily,
     upsert_holder_percent,
@@ -420,7 +420,7 @@ def _is_daily_mode(args: argparse.Namespace) -> bool:
         or args.backfill_stocks
         or args.backfill_limits
         or args.backfill_disposition
-        or args.backfill_trust_holding
+        or args.backfill_holding_pct
         or args.backfill_margin
         or args.backfill_futures_oi
         or args.backfill_vix
@@ -468,8 +468,9 @@ def _parse_args() -> argparse.Namespace:
              "（需搭配 --backfill-start / --backfill-end，可選 --backfill-stocks）",
     )
     parser.add_argument(
-        "--backfill-trust-holding", action="store_true",
-        help="只回補 trust_holding_pct（投信持股比例）"
+        "--backfill-holding-pct", action="store_true",
+        help="只回補 foreign / insti / trust_holding_pct（外資／法人／投信持股比例），"
+             "覆寫既有值（算不出來的欄保留）"
              "（需搭配 --backfill-start / --backfill-end，可選 --backfill-stocks）",
     )
     parser.add_argument(
@@ -939,23 +940,27 @@ def _backfill_disposition_command(
     print(f"處置股回補完成，共更新 {total} 列")
 
 
-def _backfill_trust_holding_command(
+_HOLDING_PCT_FIELDS = ("foreign_holding_pct", "insti_holding_pct", "trust_holding_pct")
+
+
+def _backfill_holding_pct_command(
     session: requests.Session,
     config: AppConfig,
     args: argparse.Namespace,
 ) -> None:
-    """--backfill-trust-holding：只回補 stock_daily_raw 的 trust_holding_pct。
+    """--backfill-holding-pct：只回補 stock_daily_raw 的外資／法人／投信持股比例三欄。
 
     逐檔而非逐日：每檔整段只打 1 次 MoneyDJ zcl（實測 3 年一次查詢不截斷）。只 UPDATE
-    已存在的列、只寫這一欄，算不出來的日期跳過（不以 NULL 覆寫）。對象是區間內 DB 已有
-    資料的個股（含現已停用者），可用 --backfill-stocks 限縮——逐檔註記限縮沒有副作用，
-    理由同 --backfill-disposition。
+    已存在的列、只寫這三欄。算得出來的欄覆寫既有值（既有值可能是錯的，例如 daily 被
+    限流而缺漏）；算不出來的欄以 None 傳下去、由 DB 端保留既有值（不以 NULL 覆寫），
+    三欄都算不出來的日期整列跳過。對象是區間內 DB 已有資料的個股（含現已停用者），
+    可用 --backfill-stocks 限縮——逐檔註記限縮沒有副作用，理由同 --backfill-disposition。
     """
     if args.date:
-        print("警告：--backfill-trust-holding 已啟用，--date 將被忽略")
+        print("警告：--backfill-holding-pct 已啟用，--date 將被忽略")
 
     if not args.backfill_start or not args.backfill_end:
-        print("錯誤：--backfill-trust-holding 需搭配 --backfill-start 和 --backfill-end")
+        print("錯誤：--backfill-holding-pct 需搭配 --backfill-start 和 --backfill-end")
         return
 
     dates = _build_date_range(
@@ -974,7 +979,7 @@ def _backfill_trust_holding_command(
         print(f"{start} ~ {end} DB 無資料，略過")
         return
 
-    print(f"回補投信持股比例 {len(symbols)} 檔：{start} ~ {end}")
+    print(f"回補持股比例 {len(symbols)} 檔：{start} ~ {end}")
 
     total = 0
     failed: list[str] = []
@@ -987,16 +992,22 @@ def _backfill_trust_holding_command(
             failed.append(symbol)
             continue
 
-        updates = [
-            (symbol, date, float(values["trust_holding_pct"]))
-            for date, values in sorted(by_date.items())
-            if start <= date <= end and not pd.isna(values["trust_holding_pct"])
-        ]
-        n_updated = update_trust_holding_batch(config.database_url, updates)
+        updates = []
+        for date, values in sorted(by_date.items()):
+            if not start <= date <= end:
+                continue
+            pcts = tuple(
+                None if pd.isna(values[col]) else float(values[col])
+                for col in _HOLDING_PCT_FIELDS
+            )
+            if all(p is None for p in pcts):
+                continue
+            updates.append((symbol, date, *pcts))
+        n_updated = update_holding_pct_batch(config.database_url, updates)
         total += n_updated
         print(f"  {idx}/{len(symbols)} {symbol} 更新 {n_updated} 列")
 
-    print(f"投信持股比例回補完成，共更新 {total} 列")
+    print(f"持股比例回補完成，共更新 {total} 列（值沒變的列不算）")
     if failed:
         print(
             f"⚠ MoneyDJ 取得失敗 {len(failed)} 檔，未回補（可用 --backfill-stocks 重跑）："
@@ -3316,9 +3327,9 @@ def _main_inner(
         _backfill_disposition_command(session, config, args)
         return
 
-    # --backfill-trust-holding mode：只回補投信持股比例一欄
-    if args.backfill_trust_holding:
-        _backfill_trust_holding_command(session, config, args)
+    # --backfill-holding-pct mode：只回補外資／法人／投信持股比例三欄
+    if args.backfill_holding_pct:
+        _backfill_holding_pct_command(session, config, args)
         return
 
     # --backfill-margin mode：只回補 9 個融資融券欄位
