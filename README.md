@@ -829,9 +829,8 @@ MoneyDJ 持股頁不重試（429 是總量配額，見「持股比例」）、�
   `大盤外資買賣超取得失敗`、`大盤融資餘額取得失敗（D-1 校正一併跳過）`、`台指期三大法人未平倉取得失敗`、
   `{小台|微台}三大法人未平倉取得失敗`、`{小台|微台}全市場未平倉取得失敗`、`台指 VIX 取得失敗`、
   `臺指選擇權 P/C 比取得失敗`、`大盤當沖統計取得失敗`（後面都接 `：{原因}`）。包含「月表抓到了但沒有當日」
-  （`MI_5MINS_HIST`、`FMTQIK`、期交所小台／微台與 P/C）與 TWSE `stat` 不是 `OK`（`BFI82U`、`MI_MARGN`，原因帶
-  `stat` 原文，限流字串看得出來）。例外：大台未平倉在期交所 CSV 沒有當日時**不印**（實務上休市會回 alert 走
-  例外，幾乎碰不到）。另有 `大盤 D-1 margin_balance 校正失敗`；收尾的 `大盤融資收尾校正略過／失敗`、
+  （`MI_5MINS_HIST`、`FMTQIK`、期交所大台／小台／微台與 P/C 印「期交所沒有 {日期}」）與 TWSE `stat` 不是 `OK`
+  （`BFI82U`、`MI_MARGN`，原因帶 `stat` 原文，限流字串看得出來）。另有 `大盤 D-1 margin_balance 校正失敗`；收尾的 `大盤融資收尾校正略過／失敗`、
   `大盤當沖統計校正失敗`。
 - daily 本身不會回頭補這些 `NULL`（大盤當沖統計例外：daily 收尾會重抓往前第 3 個交易日，見上），要靠
   `--date`、`--backfill-futures-oi`、`--backfill-vix`、`tools/backfill_market_nulls.py`（當沖、大台、外資買賣超）、
@@ -963,7 +962,7 @@ docker compose --profile app run --rm rawdata tw-stock-rawdata --date 2025-10-15
 
 ```bash
 pip install -e ".[test]"
-pytest                     # 全部（1088 個，無網路、無 DB）
+pytest                     # 全部（1089 個，無網路、無 DB）
 
 # 覆蓋率
 pytest --cov=src/tw_stock_rawdata --cov-report=term-missing

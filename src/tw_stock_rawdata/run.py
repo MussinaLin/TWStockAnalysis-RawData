@@ -3409,6 +3409,8 @@ def _fetch_and_upsert_market_daily(
         oi_map = prepare_taifex_txf_oi(fetch_taifex_txf_institutional(session, date, date))
         if date in oi_map:
             market_data.update(oi_map[date])
+        else:
+            print(f"  台指期三大法人未平倉取得失敗：期交所沒有 {date}")
     except (DataUnavailableError, requests.RequestException) as exc:
         print(f"  台指期三大法人未平倉取得失敗：{exc}")
 

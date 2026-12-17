@@ -176,6 +176,14 @@ class TestHappyPath:
         run._fetch_and_upsert_market_daily(None, DATE, CONFIG)
         assert "txf_foreign_oi_net" not in _written(wiring)
 
+    def test_futures_oi_without_target_date_is_logged(self, monkeypatch, capsys, wiring) -> None:
+        """期交所 CSV 沒有請求日時這 8 欄不寫，且不可靜默（同小台／微台、P/C 比）。"""
+        monkeypatch.setattr(
+            run, "fetch_taifex_txf_institutional", lambda s, a, b: _taifex_df("2026/08/20")
+        )
+        run._fetch_and_upsert_market_daily(None, DATE, CONFIG)
+        assert f"台指期三大法人未平倉取得失敗：期交所沒有 {DATE}" in capsys.readouterr().out
+
     def test_date_not_in_ohlc_map_is_skipped(self, monkeypatch, capsys, wiring) -> None:
         """月表回傳的是整月，請求日不在其中時不可誤用別天的資料，且要印 log。"""
         other = dt.date(2026, 8, 20)
