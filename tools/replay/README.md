@@ -13,7 +13,7 @@
    20 天兩個版本 = 17,680 次。
 2. **上游不穩定會被誤判成程式差異**。`www.twse.com.tw` 限流時回 HTTP 200 +
    「很抱歉，沒有符合條件的資料!」，與「該日真的沒資料」是同一個字串
-   （見 `memory/twse-rate-limit-ambiguous-response.md`）。兩邊拿到不同回應，
+   （見 `src/tw_stock_rawdata/sources.py` 的 `TWSE_WWW_PREFIX` 註解）。兩邊拿到不同回應，
    比對結果就沒有意義。
 
 錄一次、重放兩次，網路只打 1×，且重放完全離線、可無限次重跑。
@@ -38,22 +38,29 @@ python tools/replay/capture.py --src ./src --mode daily \
 python tools/replay/compare.py /tmp/base.json /tmp/dev.json base dev
 ```
 
-三種模式各自涵蓋不同路徑，**要三種都跑才算全覆蓋**：
+三種模式各自涵蓋不同路徑，要三種都跑才算涵蓋三條抓取路徑：
 
 | `--mode` | 涵蓋 | 參考請求數 |
 |---|---|---|
-| `daily` | daily / 一般區間回補（`BatchSourceProvider`、`_fetch_ohlcv_with_fallback`） | 8 檔 × 20 天 ≈ 456 |
+| `daily` | 歷史日的單日批次路徑：直接呼叫 `_run_for_date`（`_run_date_batch`、`BatchSourceProvider`、`_fetch_ohlcv_with_fallback`、`market_daily`） | 8 檔 × 20 天 ≈ 456 |
 | `dahu` | `--dahu`（TDCC token 鏈、逐檔分散表） | 8 檔 × 8 週 ≈ 65 |
 | `backfill-stocks` | `--backfill-stocks`（`PerSymbolRangeProvider`、逐檔月表） | 8 檔 × 3 月 ≈ 42 |
 
-`daily` 模式的日期清單在 `days.json`，標的清單在 `stocks.json`（8 檔，涵蓋
+`daily` 模式的日期清單在 `days.json`；標的清單在 `stocks.json`，三種模式都用（8 檔，涵蓋
 上市／上櫃、高中低價 tick 級距，`6488` 在 2025-07-16 有除息，會踩到
-change / 漲跌停那條路徑）。
+change / 漲跌停那條路徑）。`dahu`、`backfill-stocks` 的區間由 `--start`／`--end` 指定（預設
+2025-06-01～2025-08-31）；`--today` 指定視為「今天」的日期（預設系統今天）。
+
+**沒有涵蓋的**：`daily` 模式不經 `_main_inner`，所以 daily 收尾（`_settle_market_margin`、
+`_settle_market_day_trade`、`_calibrate_holding_pct`、`_update_etf_daily`）、發行股數刷新（`_get_issued_shares`
+被替換掉）、一般區間回補的 MoneyDJ 預取（`_prefetch_margin_cache`／`_prefetch_holding_pct_cache`）都不會跑；
+`days.json` 全是歷史日，只在當天才走的持股估算也不會跑到。
 
 ## 比對什麼
 
 側錄每次 `fetch_*` / `prepare_*` 的**呼叫順序、傳入參數、完整回傳值**，
-外加所有 DB 寫入內容。所以下列任一改變都看得出來：呼叫次數不同、順序不同、
+外加被攔下的 DB 寫入內容（`upsert_daily_raw`、`upsert_market_daily`、`upsert_holder_percent`；其他 DB
+讀寫只替換成假函式、不錄內容）。所以下列任一改變都看得出來：呼叫次數不同、順序不同、
 參數不同、抓回或 normalize 出來的資料不同、要寫進 DB 的內容不同。
 
 **tape miss 本身就是差異訊號**：重放時某個版本要了 tape 裡沒有的請求，
@@ -64,7 +71,7 @@ change / 漲跌停那條路徑）。
 **基準版要選對。** 曾經拿 `main` 當基準，結果它落後 60 個 commit、缺整批功能
 （處置股、`PerSymbolRangeProvider`），比出來的差異全是功能差異而非重構差異。
 正確做法是選「重構開始前的最後一個 commit」，並先確認兩邊的功能面一致
-（例如 `grep -l disposition src/*.py` 兩邊筆數相同）。
+（例如 `grep -l disposition src/tw_stock_rawdata/*.py` 兩邊筆數相同）。
 
 **DataFrame 不能用 `to_dict("records")` 序列化。** 它對重名欄位會**靜默丟掉**
 其中幾欄——TPEX 三大法人的表就是重名欄（每個法人類別都有買進/賣出/買賣超），

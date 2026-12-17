@@ -1,5 +1,8 @@
 # Refactor Plan
 
+> **歷史紀錄（2026-08-24 收尾），不隨程式更新。** P1–P7、D1–D2、T1–T9、X1–X3、N1 已完成；唯一未做的是
+> **N2（拆 `run.py` / `sources.py` 成多個模組）**，見第 6 節。文中的行號、行數、覆蓋率都是當時的值。
+
 依 `docs/refactor-map.md` + radon 6.0.1 / vulture 2.16 / pytest-cov 7.1.0 四份報告交叉驗證後
 排出的優先級清單。基準：commit `7a3ed8b`，368 passed，整體覆蓋率 53%。
 
