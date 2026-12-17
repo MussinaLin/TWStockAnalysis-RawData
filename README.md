@@ -516,7 +516,8 @@ python tools/backfill_vix_history.py --start 2022-01-01 --end 2026-11-20 --apply
   既有值一律不動，與既有值不同的日期只列出來。
 - 網頁寫「可查詢最近三年」只是日期選擇器的限制，端點實測可回 2022-01-03（DEV 的最早日）。
 - 2026-11-23 與 DEV 的月檔值逐日比對：75 天中 74 天相同，唯一不同就是上面的 08-14。
-- 與前一交易日同值、無法查證的日期照寫並印 `⚠`（2022-08-18、2023-09-20、2026-06-18）。
+- 與前一交易日同值、無法查證的日期照寫並印 `⚠`（2022-08-18、2023-09-20、2026-06-18）；只列這次會寫入的日期
+  （DB 裡是 NULL），不在 `market_daily` 的日期不列。
 - 目標 DB 取 `DATABASE_URL`（已 export 的優先，沒有才讀 `.env`）。結果冪等，重跑只會寫 0 列。
 
 #### 上市大盤當沖統計（day_trade_*）
@@ -964,7 +965,7 @@ docker compose --profile app run --rm rawdata tw-stock-rawdata --date 2025-10-15
 
 ```bash
 pip install -e ".[test]"
-pytest                     # 全部（1094 個，無網路、無 DB）
+pytest                     # 全部（1096 個，無網路、無 DB）
 
 # 覆蓋率
 pytest --cov=src/tw_stock_rawdata --cov-report=term-missing

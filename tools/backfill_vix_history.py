@@ -109,7 +109,9 @@ def main() -> None:
     differs = [d for d, v in db.items() if v is not None and d in src and src[d] != v]
     not_in_db = sorted(set(src) - set(db))
     src_days = sorted(src)
-    repeats = [b for a, b in zip(src_days, src_days[1:]) if src[a] == src[b] and db.get(b) is None]
+    # 只列會寫入的日期（DB 裡是 NULL）；db.get(b) is None 會把不在 market_daily 的日期也算進來。
+    null_set = set(null_dates)
+    repeats = [b for a, b in zip(src_days, src_days[1:]) if src[a] == src[b] and b in null_set]
 
     print(f"將寫入（目前 NULL）：{len(updates)} 天" + (f"，{updates[0][0]} ~ {updates[-1][0]}" if updates else ""))
     if repeats:
