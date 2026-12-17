@@ -945,7 +945,7 @@ ETF 受益人數那段也不會跑到。詳見 `tools/replay/README.md`。
 `CMD ["tw-stock-rawdata", "--dahu"]`）。都沒有 ENTRYPOINT，所以 `docker run`／`compose run` 後面接的參數會
 **整個取代** CMD，要帶完整指令。
 
-`Dockerfile` 以 `PYTHONUNBUFFERED=1` 執行（`Dockerfile-dahu` 目前沒有設）。容器內 stdout 不是 TTY，Python 預設走 8KB 區塊緩衝，
+兩個映像都以 `PYTHONUNBUFFERED=1` 執行。容器內 stdout 不是 TTY，Python 預設走 8KB 區塊緩衝，
 輸出會累積到緩衝區滿才一次沖出——在 Railway 上看起來就像「啟動後靜默數分鐘」，而且同批
 沖出的行時間戳只差微秒，無法用來判斷各階段實際耗時。**不要拿掉這個環境變數**，否則上面
 的階段計時會失去意義。
