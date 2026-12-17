@@ -123,7 +123,11 @@ def main() -> None:
         (s["symbol"], s["name"], None, None, s["market_type"]) for s in stocks]
     run._get_issued_shares = lambda s, c: {}
     run.build_session = lambda *a, **k: session
-    run.time.sleep = lambda _s: None          # 重試 backoff 在重放時沒有意義
+    if not args.record:
+        # 重試 backoff 在重放時沒有意義。run.time 就是全域的 time 模組，這行會讓整個行程的
+        # time.sleep 變成 no-op——錄製時不能換，否則 httptape 的 TWSE 節流與重試等待全部失效，
+        # 容易被限流、把空殼回應錄進 tape。
+        run.time.sleep = lambda _s: None
 
     err = None
     buf = io.StringIO()
