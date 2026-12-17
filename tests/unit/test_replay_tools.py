@@ -14,9 +14,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CAPTURE = ROOT / "tools" / "replay" / "capture.py"
+COMPARE = ROOT / "tools" / "replay" / "compare.py"
 
 
-def _capture(tmp_path: Path, mode: str, *extra: str) -> dict:
+def _run_capture(tmp_path: Path, mode: str, *extra: str) -> tuple[dict, str]:
     tape = tmp_path / "tape.json"
     tape.write_text("{}", encoding="utf-8")
     out = tmp_path / f"{mode}.json"
@@ -28,10 +29,51 @@ def _capture(tmp_path: Path, mode: str, *extra: str) -> dict:
         capture_output=True, text=True, timeout=120,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    return json.loads(out.read_text(encoding="utf-8"))
+    return json.loads(out.read_text(encoding="utf-8")), proc.stdout
+
+
+def _capture(tmp_path: Path, mode: str, *extra: str) -> dict:
+    return _run_capture(tmp_path, mode, *extra)[0]
 
 
 def test_backfill_stocks_mode_builds_args_matching_current_cli(tmp_path) -> None:
     """capture 自組的參數要涵蓋 run 現行的所有 CLI 旗標，否則 _main_inner 一讀就 AttributeError。"""
     result = _capture(tmp_path, "backfill-stocks", "--start", "2025-07-01", "--end", "2025-07-31")
     assert result["error"] is None
+
+
+def test_dahu_mode_does_not_touch_the_db(tmp_path) -> None:
+    """_dahu_command 會讀 etfs 清單、寫 etf_daily；capture 沒攔就會拿假 URL 去連 DB。"""
+    result = _capture(tmp_path, "dahu", "--start", "2026-11-01", "--end", "2026-12-16")
+    assert result["error"] is None
+
+
+def test_dahu_default_range_is_recent_weeks(tmp_path) -> None:
+    """TDCC 只能查最近約 51 週；dahu 沒給區間時預設 --today 往前 8 週，而不是固定的舊日期。"""
+    _, stdout = _run_capture(tmp_path, "dahu")
+    assert "區間 2026-10-21 ~ 2026-12-16" in stdout
+
+
+def _compare(tmp_path: Path, a: dict, b: dict) -> subprocess.CompletedProcess:
+    pa, pb = tmp_path / "a.json", tmp_path / "b.json"
+    pa.write_text(json.dumps(a), encoding="utf-8")
+    pb.write_text(json.dumps(b), encoding="utf-8")
+    return subprocess.run(
+        [sys.executable, str(COMPARE), str(pa), str(pb), "base", "dev"],
+        capture_output=True, text=True, timeout=60,
+    )
+
+
+def test_compare_fails_when_both_sides_raised_the_same_error(tmp_path) -> None:
+    """兩邊都在同一處炸掉＝兩邊都沒跑，不可判定為「完全相同」。"""
+    side = {"mode": "dahu", "per_day": {}, "error": "PoolTimeout: couldn't get a connection",
+            "tape_misses": []}
+    proc = _compare(tmp_path, side, dict(side))
+    assert proc.returncode == 1
+    assert "PoolTimeout" in proc.stdout
+
+
+def test_compare_passes_identical_clean_runs(tmp_path) -> None:
+    side = {"mode": "dahu", "per_day": {}, "error": None, "tape_misses": []}
+    proc = _compare(tmp_path, side, dict(side))
+    assert proc.returncode == 0

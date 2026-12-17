@@ -58,8 +58,11 @@ def main() -> None:
     p.add_argument("--stocks", default=os.path.join(HERE, "stocks.json"))
     p.add_argument("--days", default=os.path.join(HERE, "days.json"),
                    help="daily 模式要跑的日期清單")
-    p.add_argument("--start", default="2025-06-01", help="dahu / backfill-stocks 的區間起")
-    p.add_argument("--end", default="2025-08-31")
+    p.add_argument("--start", default=None,
+                   help="dahu / backfill-stocks 的區間起；預設 dahu 為 --today 往前 8 週"
+                        "（TDCC 只能查最近約 51 週），backfill-stocks 為 2025-06-01")
+    p.add_argument("--end", default=None,
+                   help="預設 dahu 為 --today，backfill-stocks 為 2025-08-31")
     p.add_argument("--today", default=None, help="視為「今天」的日期，預設為系統今天")
     args = p.parse_args()
 
@@ -72,6 +75,12 @@ def main() -> None:
 
     stocks = json.load(open(args.stocks, encoding="utf-8"))
     today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
+    if args.mode == "dahu":
+        start = args.start or (today - dt.timedelta(weeks=8)).isoformat()
+        end = args.end or today.isoformat()
+    else:
+        start = args.start or "2025-06-01"
+        end = args.end or "2025-08-31"
     config = AppConfig(database_url="replay://not-a-real-db", use_db=True)
 
     calls: list = []
@@ -112,6 +121,9 @@ def main() -> None:
         {"kind": "market_daily", "date": date.isoformat(), "data": enc(data)})
     run.upsert_holder_percent = lambda url, date, rows: (writes.append(
         {"kind": "holder_percent", "date": date.isoformat(), "data": enc(rows)}), len(rows))[1]
+    run.upsert_etf_daily = lambda url, rows: (writes.append(
+        {"kind": "etf_daily", "data": enc(rows)}), len(rows))[1]
+    run.get_enabled_etfs = lambda url: []
     run.correct_prev_margin_balance = lambda *a, **k: None
     run.find_consensus_prev_trade_date = lambda *a, **k: None
     run.load_holding_pct_base = lambda url, date: {}   # daily 估算持股的起點（只在 day == today 時讀）
@@ -157,14 +169,15 @@ def main() -> None:
             ns = run._parse_args()
         finally:
             sys.argv = saved_argv
+        print(f"區間 {start} ~ {end}", flush=True)
         if args.mode == "dahu":
             ns.dahu = True
-            ns.from_date, ns.to_date = args.start, args.end
+            ns.from_date, ns.to_date = start, end
             target = lambda: run._dahu_command(session, config, ns, today)
         else:
             ns.backfill_stocks = ",".join(s["symbol"] for s in stocks)
-            ns.backfill_start, ns.backfill_end = args.start, args.end
-            target = lambda: run._main_inner(config, ns, today, dt.date.fromisoformat(args.end))
+            ns.backfill_start, ns.backfill_end = start, end
+            target = lambda: run._main_inner(config, ns, today, dt.date.fromisoformat(end))
         try:
             with redirect_stdout(buf):
                 target()

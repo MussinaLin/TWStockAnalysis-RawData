@@ -48,8 +48,11 @@ python tools/replay/compare.py /tmp/base.json /tmp/dev.json base dev
 
 `daily` 模式的日期清單在 `days.json`；標的清單在 `stocks.json`，三種模式都用（8 檔，涵蓋
 上市／上櫃、高中低價 tick 級距，`6488` 在 2025-07-16 有除息，會踩到
-change / 漲跌停那條路徑）。`dahu`、`backfill-stocks` 的區間由 `--start`／`--end` 指定（預設
-2025-06-01～2025-08-31）；`--today` 指定視為「今天」的日期（預設系統今天）。
+change / 漲跌停那條路徑）。`dahu`、`backfill-stocks` 的區間由 `--start`／`--end` 指定：`dahu` 預設
+`--today` 往前 8 週～`--today`（TDCC 只能查最近約 51 週，太舊的區間只會拿到空資料），`backfill-stocks`
+預設 2025-06-01～2025-08-31；`--today` 指定視為「今天」的日期（預設系統今天）。兩種模式的 CLI 參數都由
+受測版本自己的 `_parse_args()` 取預設值再覆寫區間，跟著各版本的 CLI 走。`dahu` 模式的 ETF 清單
+（`get_enabled_etfs`）攔成空清單，所以 ETF 受益人數那段不會跑到。
 
 **沒有涵蓋的**：`daily` 模式不經 `_main_inner`，所以 daily 收尾（`_settle_market_margin`、
 `_settle_market_day_trade`、`_calibrate_holding_pct`、`_update_etf_daily`）、發行股數刷新（`_get_issued_shares`
@@ -59,12 +62,15 @@ change / 漲跌停那條路徑）。`dahu`、`backfill-stocks` 的區間由 `--s
 ## 比對什麼
 
 側錄每次 `fetch_*` / `prepare_*` 的**呼叫順序、傳入參數、完整回傳值**，
-外加被攔下的 DB 寫入內容（`upsert_daily_raw`、`upsert_market_daily`、`upsert_holder_percent`；其他 DB
-讀寫只替換成假函式、不錄內容）。所以下列任一改變都看得出來：呼叫次數不同、順序不同、
+外加被攔下的 DB 寫入內容（`upsert_daily_raw`、`upsert_market_daily`、`upsert_holder_percent`、
+`upsert_etf_daily`；其他 DB 讀寫只替換成假函式、不錄內容）。所以下列任一改變都看得出來：呼叫次數不同、順序不同、
 參數不同、抓回或 normalize 出來的資料不同、要寫進 DB 的內容不同。
 
 **tape miss 本身就是差異訊號**：重放時某個版本要了 tape 裡沒有的請求，
 代表兩邊送出的請求集合不同。`compare.py` 會單獨標出來。
+
+**任一邊拋出頂層例外就算失敗**：`compare.py` 看到任一份輸出的 `error` 不是 null 就以退出碼 1 結束——
+兩邊在同一處炸掉時呼叫與寫入可能完全一樣（甚至都是空的），那不代表行為相同，而是兩邊都沒跑完。
 
 ## 三個踩過的坑
 

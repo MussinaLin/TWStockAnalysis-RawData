@@ -32,8 +32,11 @@ def main() -> int:
             for m in ma["tape_misses"][:5]:
                 print(f"    {m['method']} {m['url']} {m.get('params') or m.get('data')}")
 
-    if A.get("error") != B.get("error"):
-        print(f"⚠ 頂層例外不同: {LA}={A.get('error')!r}  {LB}={B.get('error')!r}")
+    # 頂層例外＝該版本沒跑完。兩邊在同一處炸掉時呼叫與寫入都一樣（甚至都是空的），
+    # 不能因此判定為「完全相同」：任一邊有例外就算失敗。
+    for ma, lbl in ((A, LA), (B, LB)):
+        if ma.get("error"):
+            print(f"⚠ {lbl} 執行時拋出例外（視為失敗）：{ma['error']}")
 
     for key in sorted(set(a) | set(b)):
         ra, rb = a.get(key, {}), b.get(key, {})
@@ -86,8 +89,15 @@ def main() -> int:
         print("=" * 66)
     print(f"比對 {len(set(a) | set(b))} 個單位、{n_calls} 次呼叫")
     print(f"呼叫序列不同: {n_seq}   參數不同: {n_arg}   回傳不同: {n_ret}   寫入不同: {n_write}")
-    ok = not diff_keys and not A.get("tape_misses") and not B.get("tape_misses")
-    print("結果：完全相同" if ok else f"結果：{len(diff_keys)} 個單位有差異")
+    errored = bool(A.get("error") or B.get("error"))
+    ok = (not diff_keys and not A.get("tape_misses") and not B.get("tape_misses")
+          and not errored)
+    if ok:
+        print("結果：完全相同")
+    elif errored:
+        print("結果：有版本執行時拋出例外（見上），比對不成立")
+    else:
+        print(f"結果：{len(diff_keys)} 個單位有差異")
     return 0 if ok else 1
 
 
