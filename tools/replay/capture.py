@@ -114,6 +114,7 @@ def main() -> None:
         {"kind": "holder_percent", "date": date.isoformat(), "data": enc(rows)}), len(rows))[1]
     run.correct_prev_margin_balance = lambda *a, **k: None
     run.find_consensus_prev_trade_date = lambda *a, **k: None
+    run.load_holding_pct_base = lambda url, date: {}   # daily 估算持股的起點（只在 day == today 時讀）
     run.update_prev_day_margin_batch = lambda url, ups: len(ups)
     run._refresh_prev_day_margin = lambda *a, **k: None
     run.load_stock_names = lambda url: {s["symbol"]: s["name"] for s in stocks}

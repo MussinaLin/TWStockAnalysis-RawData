@@ -102,6 +102,15 @@ PG infra（docker compose）由下游 `TWStockAnalysis` repo 擁有；本 repo �
   `prepare_moneydj_holding_pct`），分母就是 MoneyDJ 當天用的股本。`issued_shares`
   是目前的快照，回補歷史遇到增資、減資、配股會算錯。zcl 全靠位置取欄，第 6 / 8 欄
   由 `_check_moneydj_zcl_header` 驗表頭，不可省略。
+- **daily 的持股比例不可改回逐檔打 MoneyDJ**：zcl 對同一 IP 約 150 個請求就 429（2026-12-14 起，
+  放慢也一樣），daily 272 檔必被切斷。外資取官方整批表（`MI_QFIIS`／TPEX `insti/qfii`）；投信、
+  法人由 `load_holding_pct_base` 的起點累加估算（`_estimate_holding_pct`），**只在 daily 寫**——
+  `--date` 歷史日傳 None，保留既有的 MoneyDJ 值。`_calibrate_holding_pct` 每天校正
+  `crc32(代號) % 5 == 星期幾` 那組、區間 21 天、遇 429 停止：分組**不要**改成清單位置（DEV／PROD
+  啟用清單不同步時會分到不同天），區間**不要**縮成 7 天（假日或 429 漏掉一次就永遠補不回）。
+  自營的下限是 `min(起點, 0)`，**不要**一律截成 0（MoneyDJ 有長期為負的自營，截掉會高估法人）。
+  估算的分母刻意用官方表的發行股數（MoneyDJ 同一套股本），與下面「週轉率不可用 `MI_QFIIS` 股數」
+  用途不同，不要互相統一。
 - **`change` 不可取自 `STOCK_DAY_ALL`**：漲跌價差只從 `MI_INDEX`（上市）與 TPEX
   quotes（上櫃）取。`STOCK_DAY_ALL` 在除權息日給 `Change=0.0000` 且無任何標記，
   而它是 `_fetch_ohlcv_with_fallback` 的第一順位；若讓它供應 change，除權息日會
