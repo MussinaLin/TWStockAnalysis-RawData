@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import datetime as dt
 import time
+import zlib
 from decimal import Decimal
 from typing import NamedTuple, Protocol
 from zoneinfo import ZoneInfo
@@ -1035,6 +1036,72 @@ def _backfill_holding_pct_command(
             f"⚠ MoneyDJ 取得失敗 {len(failed)} 檔，未回補（可用 --backfill-stocks 重跑）："
             f"{','.join(failed)}"
         )
+
+
+# daily 持股比例輪流校正：每檔每週一次（週一～週五各一組），每次一個請求取最近 21 天。
+_HOLDING_CALIBRATION_GROUPS = 5
+_HOLDING_CALIBRATION_LOOKBACK_DAYS = 21
+_WEEKDAY_NAMES = "一二三四五六日"
+
+
+def _holding_calibration_group(symbol: str) -> int:
+    """分組只看代號本身（crc32），不看在清單裡的位置：DEV、PROD 啟用清單一時不同步
+    （例如新增個股期間）時，同一檔在兩邊仍是同一天校正。"""
+    return zlib.crc32(symbol.encode()) % _HOLDING_CALIBRATION_GROUPS
+
+
+def _is_http_429(exc: Exception) -> bool:
+    response = getattr(exc, "response", None)
+    return response is not None and response.status_code == 429
+
+
+def _calibrate_holding_pct(
+    session: requests.Session,
+    config: AppConfig,
+    holdings: pd.DataFrame,
+    date: dt.date,
+) -> None:
+    """daily 收尾：把當天這一組股票最近 21 天的持股比例覆寫成 MoneyDJ 的值。
+
+    daily 的投信／法人是累加估算（見 `_estimate_holding_pct`），追不上 MoneyDJ 自己的
+    校正（季後 20 號、月初）。每天只打約 1/5 的股票、每檔 1 個請求，遠低於 MoneyDJ
+    約 150 個請求的配額；21 天的區間讓漏掉一兩次（假日、429、daily 失敗）也補得回來，
+    值沒變的列不寫（`update_holding_pct_batch`）。遇到 429 就停止這一輪——封鎖期間再打
+    也全是 429。抓取失敗只印出，不影響 daily 的結果。
+    """
+    weekday = date.weekday()
+    if weekday >= _HOLDING_CALIBRATION_GROUPS:
+        return
+    symbols = sorted(
+        s for s in (str(v).strip() for v in holdings["symbol"])
+        if _holding_calibration_group(s) == weekday
+    )
+    start = date - dt.timedelta(days=_HOLDING_CALIBRATION_LOOKBACK_DAYS)
+
+    succeeded = updated = 0
+    failed: list[str] = []
+    skipped: list[str] = []
+    with _phase(f"{date.isoformat()} 持股比例校正（週{_WEEKDAY_NAMES[weekday]}組 {len(symbols)} 檔）"):
+        for idx, symbol in enumerate(symbols):
+            try:
+                updated += _backfill_holding_pct_symbol(
+                    session, config.database_url, symbol, start, date
+                )
+                succeeded += 1
+            except (DataUnavailableError, requests.RequestException) as exc:
+                if _is_http_429(exc):
+                    skipped = symbols[idx + 1:]
+                    failed.append(symbol)
+                    print(f"    {symbol} MoneyDJ 限流（429），停止本輪校正")
+                    break
+                print(f"    {symbol} 持股比例校正失敗：{exc}")
+                failed.append(symbol)
+
+    print(
+        f"持股比例校正 {start} ~ {date}：成功 {succeeded} 檔、更新 {updated} 列、"
+        f"失敗 {len(failed)} 檔、未執行 {len(skipped)} 檔"
+        + (f"（失敗：{','.join(failed)}）" if failed else "")
+    )
 
 
 def _fetch_margin_table_for_date(
@@ -3656,8 +3723,10 @@ def _main_inner(
     if written and target_date < today:
         _settle_market_margin(session, config, target_date)
     # daily：重抓往前第 3 個交易日的當沖統計（TWSE 以 T+2 為最終值）。歷史日不需要。
+    # daily：當天這一組股票的持股比例用 MoneyDJ 校正（估算值只在 daily 寫，歷史日不需要）。
     if written and target_date == today:
         _settle_market_day_trade(session, config, target_date)
+        _calibrate_holding_pct(session, config, holdings, target_date)
     # daily：ETF 規模（MIS 只有當下快照）。不看 written：個股失敗不影響 ETF。
     if target_date == today:
         _update_etf_daily(session, config, today)
