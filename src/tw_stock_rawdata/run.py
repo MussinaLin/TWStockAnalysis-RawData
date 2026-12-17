@@ -1067,7 +1067,7 @@ def _calibrate_holding_pct(
     校正（季後 20 號、月初）。每天只打約 1/5 的股票、每檔 1 個請求，遠低於 MoneyDJ
     約 150 個請求的配額；21 天的區間讓漏掉一兩次（假日、429、daily 失敗）也補得回來，
     值沒變的列不寫（`update_holding_pct_batch`）。遇到 429 就停止這一輪——封鎖期間再打
-    也全是 429。抓取失敗只印出，不影響 daily 的結果。
+    也全是 429；DB 錯誤等非抓取錯誤同樣停止本輪。任何失敗都只印出，不影響 daily 的結果。
     """
     weekday = date.weekday()
     if weekday >= _HOLDING_CALIBRATION_GROUPS:
@@ -1096,6 +1096,13 @@ def _calibrate_holding_pct(
                     break
                 print(f"    {symbol} 持股比例校正失敗：{exc}")
                 failed.append(symbol)
+            except Exception as exc:
+                # DB 錯誤等非抓取錯誤：每檔都會再遇到，停下本輪；不往外拋，
+                # 收尾是附加動作，不該讓 daily 失敗、也不該擋住後面的 ETF 規模。
+                skipped = symbols[idx + 1:]
+                failed.append(symbol)
+                print(f"    {symbol} 持股比例校正失敗（非抓取錯誤，停止本輪）：{exc}")
+                break
 
     print(
         f"持股比例校正 {start} ~ {date}：成功 {succeeded} 檔、更新 {updated} 列、"

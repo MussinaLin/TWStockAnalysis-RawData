@@ -290,7 +290,8 @@ daily 寫完當天後（`target_date == today` 且有寫入），對 `crc32(代�
 - 遇到 429 印 `{symbol} MoneyDJ 限流（429），停止本輪校正` 後停止本輪（封鎖期間再打也全是 429，該檔算
   失敗、其餘算未執行）；其他錯誤印 `{symbol} 持股比例校正失敗：{原因}` 後換下一檔。收尾印
   `持股比例校正 {起} ~ {D}：成功 N 檔、更新 N 列、失敗 N 檔、未執行 N 檔`，有失敗時尾端再加
-  `（失敗：代號,…）`。抓取失敗不影響 daily 的結束狀態。
+  `（失敗：代號,…）`。DB 錯誤等非抓取錯誤印 `{symbol} 持股比例校正失敗（非抓取錯誤，停止本輪）：{原因}`
+  並比照 429 停止本輪。任何失敗都只印 log，不影響 daily 的結束狀態，也不擋後面的 ETF 規模。
 - 若某邊校正被擋、另一邊沒有，DEV／PROD 的投信、法人會暫時不同，直到下一次校正。
 
 #### 手動回補（--backfill-holding-pct）
@@ -962,7 +963,7 @@ docker compose --profile app run --rm rawdata tw-stock-rawdata --date 2025-10-15
 
 ```bash
 pip install -e ".[test]"
-pytest                     # 全部（1087 個，無網路、無 DB）
+pytest                     # 全部（1088 個，無網路、無 DB）
 
 # 覆蓋率
 pytest --cov=src/tw_stock_rawdata --cov-report=term-missing

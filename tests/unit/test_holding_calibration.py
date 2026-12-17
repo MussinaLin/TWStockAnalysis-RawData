@@ -127,3 +127,21 @@ def test_summary_reports_rows_updated(calibrate, capsys) -> None:
     out = capsys.readouterr().out
     assert f"成功 {len(_group(WED))} 檔" in out
     assert f"更新 {3 * len(_group(WED))} 列" in out
+
+
+def test_non_fetch_error_stops_the_round_without_raising(calibrate, capsys) -> None:
+    """DB 錯誤等非抓取錯誤不可讓 daily 以 traceback 結束（排在後面的 ETF 規模才寫得到），
+    且每檔都會再遇到同一個錯誤——停下來，不要把剩下的 MoneyDJ 請求白打。"""
+    import psycopg
+
+    group = _group(WED)
+    assert len(group) >= 2, "需要至少兩檔才看得出有沒有停下來"
+    calibrate["outcomes"][group[0]] = psycopg.OperationalError("connection refused")
+
+    run._calibrate_holding_pct(None, CONFIG, _holdings(), WED)
+
+    assert [c[0] for c in calibrate["calls"]] == [group[0]]
+    out = capsys.readouterr().out
+    assert f"{group[0]} 持股比例校正失敗" in out
+    assert "connection refused" in out
+    assert f"失敗 1 檔、未執行 {len(group) - 1} 檔" in out
