@@ -823,7 +823,7 @@ MoneyDJ 持股頁不重試（429 是總量配額，見「持股比例」）、�
 
 - 歷史單日回補（無 cache）的 MoneyDJ 融資融券：`{symbol} 融資融券取得失敗：{原因}`。
 - OHLCV fallback 鏈最後一環 `STOCK_DAY` 月表：`{symbol} STOCK_DAY 月表取得失敗：{原因}`
-  （該檔 OHLCV 缺值寫 `NULL`）。
+  （該檔 OHLCV 缺值寫 `NULL`；沒資料與重試用盡後的網路錯誤都一樣，不中斷整天）。
 - `market_daily` 的 12 個子來源各自印失敗原因：`大盤 OHLC 取得失敗`、`大盤成交金額取得失敗`、
   `大盤外資買賣超取得失敗`、`大盤融資餘額取得失敗（D-1 校正一併跳過）`、`台指期三大法人未平倉取得失敗`、
   `{小台|微台}三大法人未平倉取得失敗`、`{小台|微台}全市場未平倉取得失敗`、`台指 VIX 取得失敗`、
@@ -962,7 +962,7 @@ docker compose --profile app run --rm rawdata tw-stock-rawdata --date 2025-10-15
 
 ```bash
 pip install -e ".[test]"
-pytest                     # 全部（1086 個，無網路、無 DB）
+pytest                     # 全部（1087 個，無網路、無 DB）
 
 # 覆蓋率
 pytest --cov=src/tw_stock_rawdata --cov-report=term-missing

@@ -197,3 +197,22 @@ def test_stock_day_failure_keeps_current_and_is_logged(monkeypatch, capsys) -> N
     )
     assert result.close is None
     assert "2330 STOCK_DAY 月表取得失敗：很抱歉，沒有符合條件的資料!" in capsys.readouterr().out
+
+
+def test_stock_day_network_error_keeps_current_and_is_logged(monkeypatch, capsys) -> None:
+    """重試用盡後的網路錯誤（5xx、斷線）同樣只讓該檔缺值，不可中斷整天。"""
+    import requests
+
+    def _fail(session, stock_no, date):  # noqa: ANN001 - 測試替身
+        raise requests.ConnectionError("連線被重設")
+
+    monkeypatch.setattr(run, "fetch_twse_stock_day", _fail)
+    result = run._fetch_ohlcv_with_fallback(
+        session=None, date=DATE, symbol="2330",
+        twse_day_all=None, twse_mi_index=None,
+        tpex_quotes=_empty_quotes(),
+        twse_month_cache={},
+        market_type="twse",
+    )
+    assert result.close is None
+    assert "2330 STOCK_DAY 月表取得失敗：連線被重設" in capsys.readouterr().out
