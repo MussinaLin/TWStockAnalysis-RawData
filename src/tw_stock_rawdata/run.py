@@ -25,6 +25,8 @@ from .db_utils import (
     get_config_value,
     get_enabled_etfs,
     get_enabled_stocks,
+    HoldingBase,
+    load_holding_pct_base,
     load_market_dates_in_range,
     load_market_types,
     load_stock_names,
@@ -49,6 +51,7 @@ from .prepare import (
     expand_tpex_stock_day,
     expand_twse_stock_day,
     prepare_disposition,
+    prepare_foreign_holding,
     prepare_mis_etf_rows,
     prepare_moneydj_holding_pct,
     prepare_moneydj_insti,
@@ -91,12 +94,14 @@ from .sources import (
     fetch_tpex_company_basic,
     fetch_tpex_daily_quotes_v2,
     fetch_tpex_disposition,
+    fetch_tpex_foreign_holding,
     fetch_tpex_margin,
     fetch_tpex_margin_v2,
     fetch_tpex_stock_day,
     fetch_twse_company_basic,
     fetch_twse_day_trade,
     fetch_twse_disposition,
+    fetch_twse_foreign_holding,
     fetch_twse_foreign_net,
     fetch_twse_margin,
     fetch_twse_market_margin,
@@ -2696,28 +2701,128 @@ def _fetch_tpex_batch(
     return tpex_quotes, tpex_3insti
 
 
-def _fetch_holding_pct_per_symbol(
+class ForeignHolding(NamedTuple):
+    """官方外資持股表的一檔：外資持股比例（小數）與當天的發行股數。"""
+
+    foreign_holding_pct: float | None
+    issued_shares: int | None
+
+
+def _fetch_official_foreign_holding(
     session: requests.Session,
     date: dt.date,
     sheet_name: str,
-    holdings: pd.DataFrame,
-) -> dict[str, dict[dt.date, dict]]:
-    """逐檔抓外資／法人持股佔比，組成與預取 cache 同形狀的 dict。
+) -> dict[str, ForeignHolding]:
+    """上市、上櫃外資持股整批表各打 1 次，合成 {代號: ForeignHolding}。
 
-    daily 模式不帶 cache，故此處是逐檔對 MoneyDJ 各打一次。失敗印出原因後續行——
-    持股佔比不納入 _stock_sources_ok，抓不到不該讓整檔個股跳過不寫。
-    失敗的個股不放進 cache（區間預取則會留一個空 dict），`_resolve_holding_pct`
-    對兩者一視同仁。
+    任一市場失敗只印出原因、該市場的個股外資寫 NULL——持股比例不納入
+    `_stock_sources_ok`，抓不到不該讓整檔個股跳過不寫。
+    """
+    result: dict[str, ForeignHolding] = {}
+    for label, fetch in (
+        ("TWSE", fetch_twse_foreign_holding),
+        ("TPEX", fetch_tpex_foreign_holding),
+    ):
+        try:
+            with _phase(f"{sheet_name} {label} 外資持股（整批）"):
+                df = prepare_foreign_holding(fetch(session, date))
+        except (DataUnavailableError, requests.RequestException) as exc:
+            print(f"{sheet_name} {label} 外資持股取得失敗：{exc}")
+            continue
+        for row in df.itertuples(index=False):
+            result.setdefault(
+                row.symbol, ForeignHolding(row.foreign_holding_pct, row.issued_shares)
+            )
+    return result
+
+
+def _is_missing(value) -> bool:
+    return value is None or bool(pd.isna(value))
+
+
+def _estimate_holding_pct(
+    base: HoldingBase | None,
+    *,
+    trust_net: int | None,
+    dealer_net: int | None,
+    foreign_pct: float | None,
+    shares: int | None,
+) -> dict[str, float | None]:
+    """由起點累加出當天的投信／法人持股比例；外資直接用官方表。
+
+    投信、自營的估計持股就是 MoneyDJ 的算法（前一天 + 當天買賣超，張 × 1000 ÷ 發行股數）；
+    自營的起點由起點三欄反推（法人 − 外資 − 投信）。下限是依 DEV 歷史資料選出的經驗規則
+    「min(起點, 0)」：由正轉負截在 0；已經是負的（MoneyDJ 校正出來的）照買超往上、賣超不再
+    更負。投信從未為負，等同下限 0。自營**不可**一律截成 0（DEV 有 18 檔長期為負，會高估
+    法人）。法人 = 當天外資 + 投信 + 自營、不低於外資，所以外資缺值時法人算不出來，投信照算。
+    起點、當天買賣超、發行股數任一缺值 → 投信與法人為 None（寫入時保留既有值，等輪流校正）。
+    四捨五入到 4 位，與 DB 同精度。
+    """
+    result: dict[str, float | None] = {
+        "foreign_holding_pct": foreign_pct,
+        "insti_holding_pct": None,
+        "trust_holding_pct": None,
+    }
+    if base is None or not shares or _is_missing(trust_net) or _is_missing(dealer_net):
+        return result
+
+    def accumulate(start_pct: float, net_lots: int) -> float:
+        return round(max(start_pct + net_lots * 1000 / shares, min(start_pct, 0.0)), 4)
+
+    trust = accumulate(base.trust_holding_pct, base.trust_net_since + trust_net)
+    dealer = accumulate(
+        base.insti_holding_pct - base.foreign_holding_pct - base.trust_holding_pct,
+        base.dealer_net_since + dealer_net,
+    )
+    result["trust_holding_pct"] = trust
+    if foreign_pct is not None:
+        result["insti_holding_pct"] = round(max(foreign_pct + trust + dealer, foreign_pct), 4)
+    return result
+
+
+def _estimate_holding_pct_cache(
+    *,
+    date: dt.date,
+    holdings: pd.DataFrame,
+    provider: RowSourceProvider,
+    official: dict[str, ForeignHolding],
+    bases: dict[str, HoldingBase] | None,
+    issued_shares: dict[str, int] | None,
+) -> dict[str, dict[dt.date, dict]]:
+    """組出與預取 cache 同形狀的 {代號: {date: 三欄}}，供 `_build_daily_rows` 使用。
+
+    bases 為 None（`--date` 重跑歷史日）時只給官方外資，投信與法人為 None：寫入時不以
+    NULL 覆寫，既有的 MoneyDJ 值保留，不被估算值蓋掉。當天買賣超取自同一個 provider，
+    與寫進 DB 的 trust_net / dealer_net 一致（`_to_lots`）。發行股數優先用官方表當天的
+    值（MoneyDJ 用的股本），表上沒有這檔才退回 `stocks.issued_shares`。
     """
     cache: dict[str, dict[dt.date, dict]] = {}
-    with _phase(f"{sheet_name} 外資/法人持股佔比（逐檔 {len(holdings)} 檔）"):
-        for _, item in holdings.iterrows():
-            symbol = str(item["symbol"]).strip()
-            try:
-                raw = fetch_moneydj_holding_pct(session, symbol, date, date)
-                cache[symbol] = _holding_pct_by_date(prepare_moneydj_holding_pct(raw))
-            except (DataUnavailableError, requests.RequestException) as exc:
-                print(f"    {symbol} 法人持股取得失敗：{exc}")
+    counts = {col: 0 for col in _HOLDING_PCT_FIELDS}
+    for _, item in holdings.iterrows():
+        symbol = str(item["symbol"]).strip()
+        row = official.get(symbol, ForeignHolding(None, None))
+        if bases is None:
+            values = _estimate_holding_pct(
+                None, trust_net=None, dealer_net=None,
+                foreign_pct=row.foreign_holding_pct, shares=None,
+            )
+        else:
+            _, trust_net, dealer_net = provider.insti(symbol, date)
+            values = _estimate_holding_pct(
+                bases.get(symbol),
+                trust_net=_to_lots(trust_net),
+                dealer_net=_to_lots(dealer_net),
+                foreign_pct=row.foreign_holding_pct,
+                shares=row.issued_shares or (issued_shares or {}).get(symbol),
+            )
+        cache[symbol] = {date: values}
+        for col in _HOLDING_PCT_FIELDS:
+            counts[col] += values[col] is not None
+    print(
+        f"{date.isoformat()} 持股比例有值：外資 {counts['foreign_holding_pct']}、"
+        f"法人 {counts['insti_holding_pct']}、投信 {counts['trust_holding_pct']}"
+        f"（共 {len(holdings)} 檔）"
+    )
     return cache
 
 
@@ -2882,10 +2987,17 @@ def _run_date_batch(
         session, date, today, sheet_name, holdings, margin_cache
     )
 
-    if holding_pct_cache is None:
-        holding_pct_cache = _fetch_holding_pct_per_symbol(
-            session, date, sheet_name, holdings
-        )
+    # 持股比例：區間回補已整段預取 MoneyDJ（holding_pct_cache 有給）。daily / `--date`
+    # 不逐檔打 MoneyDJ（約 150 個請求就 429）：外資取官方整批表；投信、法人只在 daily
+    # 由 DB 起點累加估算（`--date` 重跑歷史日保留既有的 MoneyDJ 值），每週輪流校正見
+    # `_calibrate_holding_pct`。
+    estimate_holding = holding_pct_cache is None
+    if estimate_holding:
+        official_foreign = _fetch_official_foreign_holding(session, date, sheet_name)
+        holding_bases = None
+        if date == today:
+            with _phase(f"{sheet_name} 持股比例起點"):
+                holding_bases = load_holding_pct_base(config.database_url, date)
 
     # 處置股名單。backfill 由呼叫端整段預取一次（見 _main_inner），daily / 單日模式
     # 在此自抓當日窗口，兩市場各一次 HTTP。刻意不納入 _stock_sources_ok：處置只是
@@ -2908,6 +3020,15 @@ def _run_date_batch(
             twse_insti_ok=not twse_3insti.empty,
             tpex_insti_ok=not tpex_3insti.empty,
         )
+        if estimate_holding:
+            holding_pct_cache = _estimate_holding_pct_cache(
+                date=date,
+                holdings=holdings,
+                provider=provider,
+                official=official_foreign,
+                bases=holding_bases,
+                issued_shares=issued_shares,
+            )
         output_df = _build_daily_rows(
             date=date,
             holdings=holdings,

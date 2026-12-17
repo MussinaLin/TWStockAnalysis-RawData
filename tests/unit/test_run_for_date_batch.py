@@ -83,6 +83,16 @@ def wiring(monkeypatch):
     monkeypatch.setattr(
         run, "fetch_moneydj_holding_pct",
         lambda s, sym, a, b: (_ for _ in ()).throw(DataUnavailableError("no")))
+    monkeypatch.setattr(
+        run, "fetch_twse_foreign_holding",
+        lambda s, d: (_ for _ in ()).throw(DataUnavailableError("no")))
+    monkeypatch.setattr(
+        run, "fetch_tpex_foreign_holding",
+        lambda s, d: (_ for _ in ()).throw(DataUnavailableError("no")))
+    calls["holding_base"] = []
+    monkeypatch.setattr(
+        run, "load_holding_pct_base",
+        lambda url, d: calls["holding_base"].append(d) or {})
 
     def fake_disposition(s, a, b):
         calls["disposition"].append((a, b))
@@ -264,30 +274,88 @@ class TestMarginBranches:
         assert hits["n"] == 0
 
 
+def _official_twse(pct=67.45, shares="25,932,364,970") -> pd.DataFrame:
+    """MI_QFIIS 的原始欄名（只留 prepare 用到的三欄）。"""
+    return pd.DataFrame(
+        [["2330", shares, pct]], columns=["證券代號", "發行股數", "全體外資及陸資持股比率"]
+    )
+
+
 class TestHoldingPctAndDisposition:
-    def test_cache_provided_skips_per_symbol_fetch(self, wiring, monkeypatch) -> None:
-        hits = {"n": 0}
+    def test_cache_provided_skips_official_tables_and_estimation(
+        self, wiring, monkeypatch
+    ) -> None:
+        """區間回補已整段預取 MoneyDJ，不可再打官方表、也不可拿估算值蓋掉預取的值。"""
+        hits = []
         monkeypatch.setattr(
-            run, "fetch_moneydj_holding_pct",
-            lambda *a: hits.__setitem__("n", 1) or pd.DataFrame())
-        _run(holding_pct_cache={"2330": {}})
-        assert hits["n"] == 0
+            run, "fetch_twse_foreign_holding", lambda s, d: hits.append("twse") or _official_twse())
+        cache = {"2330": {}}
+        _run(holding_pct_cache=cache)
+        assert hits == []
+        assert wiring["holding_base"] == []
+        assert wiring["build_rows"][0]["holding_pct_cache"] is cache
 
-    def test_no_cache_fetches_each_symbol(self, wiring, monkeypatch) -> None:
-        seen = []
+    def test_daily_never_calls_moneydj_holding_page(self, wiring, monkeypatch) -> None:
+        """MoneyDJ 持股頁約 150 個請求就 429，daily 272 檔必被切斷——daily 一個都不能打。"""
+        hits = []
         monkeypatch.setattr(
-            run, "fetch_moneydj_holding_pct",
-            lambda s, sym, a, b: seen.append(sym) or (_ for _ in ()).throw(
-                DataUnavailableError("no")))
+            run, "fetch_moneydj_holding_pct", lambda *a: hits.append(a) or pd.DataFrame())
         _run()
-        assert seen == ["2330", "6488"]
+        assert hits == []
 
-    def test_per_symbol_failure_is_logged(self, wiring, capsys) -> None:
-        """抓不到持股佔比仍不 gating，但不可靜默——要印出哪一檔、為什麼。"""
-        _run()  # wiring 預設 fetch_moneydj_holding_pct 一律丟 DataUnavailableError("no")
+    def test_daily_fetches_each_official_table_once(self, wiring, monkeypatch) -> None:
+        hits = []
+        monkeypatch.setattr(
+            run, "fetch_twse_foreign_holding", lambda s, d: hits.append(("twse", d)) or _official_twse())
+        monkeypatch.setattr(
+            run, "fetch_tpex_foreign_holding",
+            lambda s, d: hits.append(("tpex", d)) or pd.DataFrame(
+                columns=["代號", "發行股數(A)", "僑外資及陸資持股比率(E=C/A)"]))
+        _run()
+        assert hits == [("twse", TODAY), ("tpex", TODAY)]
+
+    def test_official_failure_is_logged(self, wiring, capsys) -> None:
+        """抓不到持股比例仍不 gating，但不可靜默——要印出哪個市場、為什麼。"""
+        _run()  # wiring 預設兩張官方表都丟 DataUnavailableError("no")
         out = capsys.readouterr().out
-        assert "2330 法人持股取得失敗：no" in out
-        assert "6488 法人持股取得失敗：no" in out
+        assert "TWSE 外資持股取得失敗：no" in out
+        assert "TPEX 外資持股取得失敗：no" in out
+
+    def test_daily_estimates_trust_and_insti_from_base(self, wiring, monkeypatch) -> None:
+        """daily：外資取官方表；投信、法人 = 起點 + 當天買賣超（provider 的股數 → 張）。"""
+        monkeypatch.setattr(run, "fetch_twse_foreign_holding", lambda s, d: _official_twse())
+        monkeypatch.setattr(run, "_fetch_twse_3insti", lambda s, d: pd.DataFrame([{
+            "symbol": "2330", "foreign_net": 0, "trust_net": 259_323_650, "dealer_net": 0}]))
+        base = run.HoldingBase(PAST, 0.6749, 0.7324, 0.0403, 0, 0)
+        monkeypatch.setattr(
+            run, "load_holding_pct_base",
+            lambda url, d: wiring["holding_base"].append(d) or {"2330": base})
+
+        _run()
+
+        assert wiring["holding_base"] == [TODAY]
+        cache = wiring["build_rows"][0]["holding_pct_cache"]
+        # 投信買超 259,323 張（股數 // 1000）≈ 發行股數的 1% → 0.0403 + 0.0100
+        assert cache["2330"][TODAY] == {
+            "foreign_holding_pct": 0.6745,
+            "insti_holding_pct": 0.7420,
+            "trust_holding_pct": 0.0503,
+        }
+
+    def test_historical_date_writes_official_foreign_only(self, wiring, monkeypatch) -> None:
+        """`--date` 重跑歷史日：既有值是 MoneyDJ 的，不可被估算值蓋掉——投信、法人給 None，
+        寫入時保留既有值；也不必讀起點。"""
+        monkeypatch.setattr(run, "fetch_twse_foreign_holding", lambda s, d: _official_twse())
+
+        _run(date=PAST, today=TODAY)
+
+        assert wiring["holding_base"] == []
+        cache = wiring["build_rows"][0]["holding_pct_cache"]
+        assert cache["2330"][PAST] == {
+            "foreign_holding_pct": 0.6745,
+            "insti_holding_pct": None,
+            "trust_holding_pct": None,
+        }
 
     def test_disposition_prefetched_is_not_refetched(self, wiring) -> None:
         sentinel = run.DispositionData({}, frozenset())
@@ -423,20 +491,6 @@ class TestFailurePathsAndSuccessBranches:
             lambda raw: pd.DataFrame([{"date": dt.date(2026, 8, 18), "margin_balance": 90}]))
         _run(date=PAST, today=TODAY)
         assert wiring["build_rows"][0]["twse_margin"] is None
-
-    def test_holding_pct_success_populates_cache(self, wiring, monkeypatch) -> None:
-        monkeypatch.setattr(run, "fetch_moneydj_holding_pct", lambda s, sym, a, b: pd.DataFrame())
-        monkeypatch.setattr(
-            run, "prepare_moneydj_holding_pct",
-            lambda raw: pd.DataFrame([
-                {"date": TODAY, "foreign_holding_pct": 0.35, "insti_holding_pct": 0.4},
-                {"date": "壞日期", "foreign_holding_pct": 0.1, "insti_holding_pct": 0.2},
-            ]))
-        _run()
-        cache = wiring["build_rows"][0]["holding_pct_cache"]
-        assert cache["2330"][TODAY]["foreign_holding_pct"] == 0.35
-        # 非 date 型別的列被跳過，不可混進 cache
-        assert list(cache["2330"]) == [TODAY]
 
 
 class TestBatchSourceEdgeBranches:
