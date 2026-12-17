@@ -2,7 +2,7 @@
 
 核心風險：www.twse.com.tw 被限流時回 HTTP 200 + stat「很抱歉，沒有符合條件的資料!」，
 與「該月真的沒資料」是同一個字串，無法從回應區分（見
-memory/twse-rate-limit-ambiguous-response.md）。
+sources.py 的 TWSE_WWW_PREFIX 註解）。
 
 唯一可用的外部訊號是 MoneyDJ zcl：它整段只打一發、不經 TWSE，若它證明該月有交易
 而交易所月表回空，就判定為限流／取得失敗，該月不寫並警告 —— 而不是靜默當成沒交易。

@@ -2045,8 +2045,9 @@ def _fill_ohlcv_from_stock_day(
 ) -> tuple:
     """STOCK_DAY 逐檔月表補值 —— 全函式唯一的逐檔 HTTP，最後手段。
 
-    抓不到（DataUnavailableError）時印出原因並原樣回傳 current，不讓例外往外擴散：
-    這是 fallback 鏈的最後一環，缺值由呼叫端寫成 NULL。
+    抓不到（DataUnavailableError）時印出原因並原樣回傳 current，缺值由呼叫端寫成 NULL：
+    這是 fallback 鏈的最後一環。注意目前只攔 DataUnavailableError——重試用盡後的
+    requests.RequestException（5xx、斷線）不在這裡攔，會往外拋並中斷整天。
     """
     month_start = date.replace(day=1)
     cache_key = (symbol, month_start)
@@ -2403,7 +2404,7 @@ def _month_has_trading(month: dt.date, traded_dates: set[dt.date]) -> bool:
 
     這是「月表回空到底是沒交易還是被限流」的唯一外部證據來源——
     www.twse.com.tw 兩種情況回同一個字串，無法從回應本身區分
-    （見 memory/twse-rate-limit-ambiguous-response.md）。
+    （見 sources.py 的 TWSE_WWW_PREFIX 註解）。
     """
     return any(month <= d <= _month_end(month) for d in traded_dates)
 
@@ -2425,7 +2426,7 @@ def _prefetch_symbol_ohlcv(
 
     **限流誤判防護**：`www.twse.com.tw` 被限流時回 HTTP 200 +
     「很抱歉，沒有符合條件的資料!」，與「該月真的沒資料」是同一個字串，無法從
-    回應本身區分（見 memory/twse-rate-limit-ambiguous-response.md）。這裡用
+    回應本身區分（見 sources.py 的 TWSE_WWW_PREFIX 註解）。這裡用
     `traded_dates`（該檔在 MoneyDJ zcl 出現過的日期，整段只打一發、不經 TWSE）
     當外部證據：若 MoneyDJ 證明該月有交易而月表回空，就記進 failed_months 並
     警告，該月不寫；兩邊都沒有才當成「該檔那個月本來就沒交易」。
@@ -2738,8 +2739,8 @@ def _fetch_tpex_batch(
     沒有欄位的空表會在那裡丟 KeyError。回空表則自然變成「查無此檔」，
     上市股照樣寫得進去——TPEX 掛掉不該讓整天不寫。
 
-    日期不符只印訊息、資料照用：這與 TWSE 那兩個來源的政策不同（那邊會棄用），
-    是既有行為，此處原樣保留。
+    日期不符的資料已在 `_fetch_tpex_sources` 棄用（換成 None，這裡再換成空表），與 TWSE
+    來源同一政策；這裡只負責印「日期不匹配」。回應日期為 None 時同樣被棄用，但不印訊息。
     """
     tpex_quotes = None
     tpex_3insti = None
@@ -3361,7 +3362,8 @@ def _fetch_and_upsert_market_daily(
     market_data: dict = {}
 
     # 每個子來源失敗都要印 log（README「來源失敗一律印 log」）：這些欄位寫成 NULL 之後
-    # 不會有任何流程回頭補，沒有 log 就只能事後比對 DEV／PROD 才發現。
+    # daily 不會回頭補（只能靠 --date 或各回補工具手動補），沒有 log 就只能事後比對
+    # DEV／PROD 才發現。
     try:
         ohlc_map = fetch_twse_taiex_ohlc(session, date)
         if date in ohlc_map:

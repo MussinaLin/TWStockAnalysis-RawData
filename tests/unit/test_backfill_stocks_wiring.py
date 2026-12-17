@@ -97,7 +97,7 @@ def test_run_for_date_without_provider_still_fetches_batches(
     快取／處置名單一律傳空的：這個測試只驗「批次來源有沒有被呼叫」，若哪天
     `twse_confirmed` 之類的前置判斷改了而讓流程往下走，沒傳這些參數就會變成
     逐檔打真實的 MoneyDJ 與兩支處置公告端點（本 repo 有被限流封 IP 的前例，
-    見 memory/twse-rate-limit-ambiguous-response.md）。
+    見 sources.py 的 TWSE_WWW_PREFIX 註解）。
     """
     holdings = pd.DataFrame([{"symbol": "2330", "market_type": "twse"}])
 

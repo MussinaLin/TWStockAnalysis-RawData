@@ -941,7 +941,7 @@ def prepare_moneydj_insti(df: pd.DataFrame) -> pd.DataFrame:
     （張 × 1000），以符合 `RowSourceProvider.insti()` 的契約。
 
     MoneyDJ 的張數是四捨五入的，交易所 T86 的股數則會在 `_build_daily_rows` 被
-    `// 1000` 無條件捨去，兩者最多差 1 張。實測 2330 / 2025-07-31：
+    `// 1000` 往下取整（負數往更負的方向取），兩者最多差 1 張。實測 2330 / 2025-07-31：
     外資 T86 9,039,647 → 9039 張，MoneyDJ 9040 張。此誤差已於設計階段確認接受。
 
     MoneyDJ 的「外資」對應 T86 的「外陸資買賣超股數(不含外資自營商)」。實測
@@ -975,10 +975,10 @@ def prepare_moneydj_insti(df: pd.DataFrame) -> pd.DataFrame:
 
 
 # 大戶門檻：400 張 = 400,000 股。TDCC 分級在 400,000/400,001 之間切開，
-# 故「400 張以上」= 分級下界 >= 400,001 的所有級距（400,001-600,000 起算）。
+# 故「超過 400 張」= 分級下界 >= 400,001 的所有級距（400,001-600,000 起算）。
 _MAJOR_HOLDER_MIN_SHARES = 400_001
 # 散戶門檻：20 張 = 20,000 股。TDCC 分級在 20,000/20,001 之間切開，
-# 故「小於 20 張」= 分級下界 <= 20,000 的所有級距（含 15,001-20,000，排除 20,001-30,000 起）。
+# 故「20 張以下」= 分級下界 <= 20,000 的所有級距（含 15,001-20,000，排除 20,001-30,000 起）。
 _RETAIL_HOLDER_MAX_SHARES = 20_000
 
 
@@ -1035,7 +1035,7 @@ def _sum_grade_ratio(df: pd.DataFrame, include) -> float | None:
 def prepare_tdcc_major_ratio(df: pd.DataFrame) -> float | None:
     """Compute 大戶持股佔比 from a TDCC 集保戶股權分散表 DataFrame.
 
-    加總「持股/單位數分級」下界 >= 400,001 股（即 400 張以上）的「占集保庫存數比例」，
+    加總「持股/單位數分級」下界 >= 400,001 股（即超過 400 張）的「占集保庫存數比例」，
     自動排除「差異數調整」「合計」等無數字下界的列，回傳比例小數（如 0.7572）。
 
     Returns:
@@ -1047,7 +1047,7 @@ def prepare_tdcc_major_ratio(df: pd.DataFrame) -> float | None:
 def prepare_tdcc_retail_ratio(df: pd.DataFrame) -> float | None:
     """Compute 散戶持股佔比 from a TDCC 集保戶股權分散表 DataFrame.
 
-    加總「持股/單位數分級」下界 <= 20,000 股（即小於 20 張）的「占集保庫存數比例」，
+    加總「持股/單位數分級」下界 <= 20,000 股（即 20 張以下）的「占集保庫存數比例」，
     自動排除「差異數調整」「合計」等無數字下界的列，回傳比例小數（如 0.1520）。
 
     Returns:
@@ -1076,8 +1076,8 @@ def prepare_tdcc_holder_count(df: pd.DataFrame) -> int | None:
 # 個股月表展開
 #
 # 這兩個函式不發任何 HTTP：輸入 DataFrame、輸出 dict，屬於 normalize 而非抓取，
-# 故與其他 prepare_* 同住此檔。兩者結構同構但只重複兩次，未達 CLAUDE.md 的
-# 「重複三次以上才抽象」門檻，刻意不合併。
+# 故與其他 prepare_* 同住此檔。兩者結構同構，但欄名、單位與來源不同（TWSE STOCK_DAY vs
+# TPEX 個股月表），依 CLAUDE.md「結構相似但語意不同者不算重複」刻意不合併。
 # ---------------------------------------------------------------------------
 
 

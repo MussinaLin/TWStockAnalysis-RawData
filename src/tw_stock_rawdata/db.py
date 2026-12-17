@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS stocks (
     updated_time       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 -- 既有資料庫的線上 migration：補上市場別欄（idempotent）。
--- 值為 'twse' / 'tpex'，由下游 TWStockAnalysis 維護；本 repo 只讀不寫，
+-- 值為 'twse' / 'tpex'，由 TWStockAnalysis-RealtimeJob/scripts/backfill_market_type.py 填；本 repo 只讀不寫，
 -- 用來讓上櫃股跳過 TWSE 逐檔月表 fallback（見 _fetch_ohlcv_with_fallback）。
 ALTER TABLE stocks ADD COLUMN IF NOT EXISTS market_type VARCHAR(4);
 CREATE INDEX IF NOT EXISTS idx_stocks_enabled ON stocks (enabled) WHERE enabled = TRUE;
@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS market_daily (
     taiex_high            NUMERIC(12,2),
     taiex_low             NUMERIC(12,2),
     taiex_close           NUMERIC(12,2),
-    total_volume          BIGINT,
+    total_volume          BIGINT,         -- 成交金額（元，FMTQIK）；欄名沿用，下游在讀
     margin_balance        BIGINT,
     margin_balance_change BIGINT,
     foreign_net           BIGINT,
@@ -195,8 +195,8 @@ ALTER TABLE market_daily ADD COLUMN IF NOT EXISTS txo_pc_oi_ratio NUMERIC(6,4);
 
 -- stock_holder_percent (大戶 / 散戶持股佔比)
 -- 資料來源：TDCC 集保戶股權分散表，每週更新一次（trade_date 為週五結算日）。
--- major_ratio：400 張（> 400,000 股）以上占集保庫存數比例，如 0.7572。
--- retail_ratio：小於 20 張（<= 20,000 股）占集保庫存數比例，如 0.1520。
+-- major_ratio：超過 400 張（> 400,000 股）的級距占集保庫存數比例，如 0.7572。
+-- retail_ratio：20 張以下（<= 20,000 股）的級距占集保庫存數比例，如 0.1520。
 CREATE TABLE IF NOT EXISTS stock_holder_percent (
     symbol        VARCHAR(10) NOT NULL,
     trade_date    DATE        NOT NULL,

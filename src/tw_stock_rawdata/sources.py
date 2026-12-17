@@ -148,10 +148,10 @@ RETRY_MAX_DELAY = 16.0
 # 故不會縮短任何 profile 既有的重試窗口，只用來打散固定間隔避免每次撞同一台復原中的伺服器。
 RETRY_JITTER = 2.0
 
-# 較短的 retry profile，給「每檔個股各打一次」的 fetch_twse_stock_day 使用。
-# 該函式在 _build_daily_rows 內對每個 holding 呼叫一次，若套用上面的長窗口，
-# 單一上游中斷會被乘上數百檔 → 整批 stall 數小時。deterministic delays 為 [2,4]，
-# 保留原本約 6s 的短窗口（additive jitter 只會略為加長，不會提早放棄）。
+# 較短的 retry profile，給「每檔個股各打一次」的請求使用：fetch_twse_stock_day、
+# fetch_tpex_stock_day、fetch_moneydj_margin。這類函式對每個 holding 各呼叫一次，若套用上面的長窗口，
+# 單一上游中斷會被乘上數百檔 → 整批 stall 數小時。3 次只 sleep 2 次，deterministic delays 為 [2,4]
+# （MAX_DELAY=8 實際碰不到），保留原本約 6s 的短窗口（additive jitter 只會略為加長，不會提早放棄）。
 PER_SYMBOL_RETRY_ATTEMPTS = 3
 PER_SYMBOL_RETRY_MAX_DELAY = 8.0
 
@@ -672,9 +672,9 @@ def fetch_tpex_stock_day(
 
     2026-08-22 實測到三個容易踩的坑，改動前必讀：
 
-    1. `date` 參數是**西元** `yyyy/MM/dd`。repo 其他 TPEX v2 端點
-       （`dailyQuotes` / `insti/dailyTrade` / `margin/balance` / `bulletin/disposal`）
-       全部用 `_date_to_roc()` 的民國格式，**只有這一支相反**。若為了「一致性」
+    1. `date` 參數是**西元** `yyyy/MM/dd`。TPEX 日資料 v2 端點
+       （`dailyQuotes` / `insti/dailyTrade` / `margin/balance`）用 `_date_to_roc()` 的民國格式，
+       這一支相反（處置公告 `bulletin/disposal` 的 `startDate`／`endDate` 也是西元）。若為了「一致性」
        改成民國，端點會回 `{"stat":"參數輸入錯誤"}`。實測 `114/07`、`114/07/01`、
        `1140701` 三種民國寫法全部失敗。
     2. **不可**帶 `response=json`。這端點本來就直接回 JSON，多帶這個參數同樣會回

@@ -128,7 +128,7 @@ def upsert_stock_shares(
 
 
 def get_config_value(database_url: str, key: str) -> str | None:
-    """讀取 config 表（下游 TWStockAnalysis repo 擁有）中指定 key 的 value。
+    """讀取 config 表（由 TWStockAnalysis-RealtimeJob 建立，本 repo 只讀）中指定 key 的 value。
 
     查無該 key 時回傳 None。表不存在等 DB 錯誤由呼叫端處理。
     """
@@ -287,8 +287,7 @@ def update_prev_day_margin_batch(
                  / short_sell / short_buy / short_balance / short_change /
                  short_margin_ratio。MoneyDJ 為權威來源，None 直接覆寫 NULL。
 
-    以單一 UPDATE ... FROM (VALUES ...) 一次搞定整批，而非逐列 execute：後者是
-    一列一次網路往返（實測遠端 DB 96.7ms/次），單日 6763 筆要 11 分鐘。
+    逐列 execute（一列一次網路往返）；daily 每天約 270 列，量不大。
 
     Returns:
         實際 UPDATE 成功的 row 數合計（不存在的 (symbol, trade_date) 不算）。
@@ -327,6 +326,9 @@ def update_price_limits_batch(
 
     只 UPDATE 已存在的 row，不 INSERT：回補只有這兩欄有值，若走 upsert 會 INSERT 出
     一批其餘欄位全 NULL 的半套 row（見 CLAUDE.md「逐檔跳過半套資料」）。
+
+    以單一 UPDATE ... FROM (VALUES ...) 分批（每批 `_BATCH_UPDATE_CHUNK` 列）一次搞定，
+    而非逐列 execute：後者是一列一次網路往返（實測遠端 DB 96.7ms/次），單日 6763 筆要 11 分鐘。
 
     Args:
         database_url: PostgreSQL connection string.
@@ -660,7 +662,7 @@ def upsert_market_daily(database_url: str, trade_date: dt.date, data: dict) -> N
         *_MINI_FUTURES_OI_COLS,
         *_PC_RATIO_COL_TYPES,
     ]
-    # Only include columns that exist in data
+    # 帶入全部欄位，data 沒有的填 None（ON CONFLICT 的 COALESCE 會保留舊值）
     row = {c: row.get(c) for c in cols}
     placeholders = ", ".join(f"%({c})s" for c in cols)
     updates = ", ".join(
@@ -765,7 +767,7 @@ def _update_market_columns_batch(
 ) -> int:
     """批次覆寫 market_daily 指定欄位：只 UPDATE 已存在的 row、新值 NULL 保留舊值。
 
-    期貨未平倉回補、VIX 回補、當沖校正共用。不 INSERT 的理由見
+    大台期貨未平倉回補、小台／微台未平倉、VIX 回補、P/C 比、當沖校正共用。不 INSERT 的理由見
     `update_market_futures_oi_batch`。
 
     Args:
