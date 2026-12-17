@@ -943,6 +943,35 @@ def _backfill_disposition_command(
 _HOLDING_PCT_FIELDS = ("foreign_holding_pct", "insti_holding_pct", "trust_holding_pct")
 
 
+def _backfill_holding_pct_symbol(
+    session: requests.Session,
+    database_url: str,
+    symbol: str,
+    start: dt.date,
+    end: dt.date,
+) -> int:
+    """單檔：打 1 次 MoneyDJ zcl 取 [start, end]，覆寫 DB 已有列的持股比例三欄，回傳更新列數。
+
+    算不出來的欄以 None 傳下去（DB 端保留既有值），三欄都算不出來的日期跳過，來源多給的
+    區間外日期不寫。MoneyDJ 的錯誤原樣往外拋，由呼叫端決定要跳過、記錄還是中止。
+    """
+    raw = fetch_moneydj_holding_pct(session, symbol, start, end)
+    by_date = _holding_pct_by_date(prepare_moneydj_holding_pct(raw))
+
+    updates = []
+    for date, values in sorted(by_date.items()):
+        if not start <= date <= end:
+            continue
+        pcts = tuple(
+            None if pd.isna(values[col]) else float(values[col])
+            for col in _HOLDING_PCT_FIELDS
+        )
+        if all(p is None for p in pcts):
+            continue
+        updates.append((symbol, date, *pcts))
+    return update_holding_pct_batch(database_url, updates)
+
+
 def _backfill_holding_pct_command(
     session: requests.Session,
     config: AppConfig,
@@ -985,25 +1014,13 @@ def _backfill_holding_pct_command(
     failed: list[str] = []
     for idx, symbol in enumerate(symbols, start=1):
         try:
-            raw = fetch_moneydj_holding_pct(session, symbol, start, end)
-            by_date = _holding_pct_by_date(prepare_moneydj_holding_pct(raw))
+            n_updated = _backfill_holding_pct_symbol(
+                session, config.database_url, symbol, start, end
+            )
         except (DataUnavailableError, requests.RequestException) as exc:
             print(f"  {idx}/{len(symbols)} {symbol} MoneyDJ 取得失敗：{exc}")
             failed.append(symbol)
             continue
-
-        updates = []
-        for date, values in sorted(by_date.items()):
-            if not start <= date <= end:
-                continue
-            pcts = tuple(
-                None if pd.isna(values[col]) else float(values[col])
-                for col in _HOLDING_PCT_FIELDS
-            )
-            if all(p is None for p in pcts):
-                continue
-            updates.append((symbol, date, *pcts))
-        n_updated = update_holding_pct_batch(config.database_url, updates)
         total += n_updated
         print(f"  {idx}/{len(symbols)} {symbol} 更新 {n_updated} 列")
 
