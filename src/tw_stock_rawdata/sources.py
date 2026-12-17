@@ -42,6 +42,10 @@ TWSE_MARKET_MARGIN_URL = "https://www.twse.com.tw/exchangeReport/MI_MARGN"
 TWSE_DAY_TRADE_URL = "https://www.twse.com.tw/rwd/zh/dayTrading/TWTB4U"
 TPEX_MARGIN_URL = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_margin_balance"
 TPEX_MARGIN_V2_URL = "https://www.tpex.org.tw/www/zh-tw/margin/balance"
+# 外資持股比例（全市場整批）。MoneyDJ 持股頁的外資比例就是這兩張表的數字（2026-12-11
+# 比對 271/271 相同），daily 改抓這裡，避開 MoneyDJ 逐檔請求的配額（約 150 個就 429）。
+TWSE_QFIIS_URL = "https://www.twse.com.tw/rwd/zh/fund/MI_QFIIS"
+TPEX_QFII_V2_URL = "https://www.tpex.org.tw/www/zh-tw/insti/qfii"
 # 處置股公告。兩支都吃日期區間，一次呼叫涵蓋整段（實測半年 314 / 574 筆無截斷）。
 # 刻意不用 OpenAPI 版（openapi.twse.com.tw/v1/announcement/punish、
 # tpex.org.tw/openapi/v1/tpex_disposal_information）：那兩支只回最近幾個公布日的快照，
@@ -605,6 +609,50 @@ def fetch_tpex_3insti_v2(
         df.columns = cols
 
     return df, data_date
+
+
+def _require_data_date(data_date: dt.date | None, date: dt.date, label: str) -> None:
+    """回應的資料日期不是查詢日就拋錯：用了會寫進別天的數字，而且事後看不出來。"""
+    if data_date != date:
+        raise DataUnavailableError(f"{label} 回傳日期 {data_date} 與查詢日 {date} 不符")
+
+
+@_retry_on_transient
+def fetch_twse_foreign_holding(session: requests.Session, date: dt.date) -> pd.DataFrame:
+    """上市個股外資持股統計（MI_QFIIS），回傳原始欄名的 DataFrame。
+
+    收盤後到公布前查當天會回 stat 錯誤訊息；休市日回 stat OK 但 0 列——兩者都是
+    「沒資料」，拋 DataUnavailableError（不重試）。
+    """
+    params = {"date": date.strftime("%Y%m%d"), "selectType": "ALLBUT0999", "response": "json"}
+    payload = _http_get(session, TWSE_QFIIS_URL, params).json()
+    if payload.get("stat") != "OK":
+        raise DataUnavailableError(payload.get("stat") or "TWSE 外資持股回傳異常")
+
+    _require_data_date(
+        _parse_date_any(str(payload.get("date") or "")), date, "TWSE 外資持股"
+    )
+    fields = payload.get("fields") or []
+    data = payload.get("data") or []
+    if not fields or not data:
+        raise DataUnavailableError(f"TWSE 外資持股 {date} 無資料")
+    return pd.DataFrame(data, columns=fields)
+
+
+@_retry_on_transient
+def fetch_tpex_foreign_holding(session: requests.Session, date: dt.date) -> pd.DataFrame:
+    """上櫃個股僑外資及陸資持股比例（insti/qfii），回傳原始欄名的 DataFrame。
+
+    請求形狀與其他 TPEX V2 端點相同（民國日期），休市日與尚未公布都回 stat ok＋空表，
+    由 `_extract_tpex_v2_table` 拋 DataUnavailableError。
+    """
+    df, data_date = _fetch_tpex_v2(
+        session, date, TPEX_QFII_V2_URL,
+        table_keyword="僑外資及陸資持股比例",
+        error_label="TPEX 外資持股回傳異常",
+    )
+    _require_data_date(data_date, date, "TPEX 外資持股")
+    return df
 
 
 @_retry_on_transient(

@@ -426,6 +426,40 @@ def prepare_tpex_issued_shares(df: pd.DataFrame) -> pd.DataFrame:
     return result.dropna(subset=["issued_shares"])
 
 
+def _pct_to_decimal_4dp(value) -> float | None:
+    """持股比率（百分比，數字或帶 % 的字串）→ 小數 4 位，與 DB 的 NUMERIC(8,4) 同精度。"""
+    number = _clean_number(str(value).replace("%", "") if isinstance(value, str) else value)
+    if number is None:
+        return None
+    return round(number / 100, 4)
+
+
+def prepare_foreign_holding(df: pd.DataFrame) -> pd.DataFrame:
+    """官方外資持股表（TWSE MI_QFIIS／TPEX insti/qfii）→ symbol, foreign_holding_pct, issued_shares。
+
+    兩市場欄名不同（證券代號／代號、發行股數／發行股數(A)、全體外資及陸資持股比率／
+    僑外資及陸資持股比率(E=C/A)），一律以欄名找欄、不靠位置：同表還有「尚可投資比率」，
+    數量級相同，錯拿了看不出來。
+
+    issued_shares 是這張表當天的發行股數，也就是 MoneyDJ 持股頁用的股本，作為投信、
+    法人持股估算的分母。**不要**拿它算週轉率（上市股數不含私募，見 `_get_issued_shares`）。
+    """
+    cols = _find_columns(df, {
+        "symbol": [["證券代號"], ["代號"]],
+        "issued_shares": [["發行股數"]],
+        "foreign_holding_pct": [["全體外資及陸資持股比率"], ["僑外資及陸資持股比率"]],
+    })
+    missing = [name for name, col in cols.items() if col is None]
+    if missing:
+        raise DataUnavailableError(f"外資持股比率表缺少欄位：{missing}（{list(df.columns)}）")
+
+    result = pd.DataFrame()
+    result["symbol"] = df[cols["symbol"]].astype(str).str.strip()
+    result["foreign_holding_pct"] = df[cols["foreign_holding_pct"]].map(_pct_to_decimal_4dp)
+    result["issued_shares"] = df[cols["issued_shares"]].map(_clean_int)
+    return result
+
+
 def _int_col_or_nulls(df: pd.DataFrame, cols: dict, col_name: str) -> pd.Series:
     """取出某個標準欄位並轉整數；該欄未對應到來源欄位時回一整排 None。
 
