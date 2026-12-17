@@ -149,10 +149,14 @@ def main() -> None:
             per_day[day.isoformat()] = {"calls": list(calls), "writes": list(writes)}
             print(f"[{day}] {len(calls)} 次呼叫, {len(writes)} 次寫入", flush=True)
     else:
-        ns = argparse.Namespace(
-            date=None, backfill_start=None, backfill_end=None, backfill_stocks=None,
-            backfill_limits=False, backfill_disposition=False, update_shares=False,
-            dahu=False, force=False, stocks=None, from_date=None, to_date=None)
+        # 用受測版本自己的 _parse_args 取得全部旗標的預設值：基準版與新版各自拿到符合自己
+        # CLI 的 Namespace，run 之後新增旗標也不會讓這裡缺屬性。
+        saved_argv = sys.argv
+        sys.argv = ["tw-stock-rawdata"]
+        try:
+            ns = run._parse_args()
+        finally:
+            sys.argv = saved_argv
         if args.mode == "dahu":
             ns.dahu = True
             ns.from_date, ns.to_date = args.start, args.end
