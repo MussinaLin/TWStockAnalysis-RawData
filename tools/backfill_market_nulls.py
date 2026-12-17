@@ -13,7 +13,7 @@
 既有值一律不動。也不 INSERT（理由同 `--backfill-futures-oi`）。
 
 **TWSE 限流**：限流回應與「沒資料」同字串，但要補的日期在 market_daily 已有列 = 確定是交易日，
-所以連續 3 次抓不到就當成被限流、停下來。每 20 天寫入一次；中斷後重跑只會補剩下的 NULL。
+所以連續 3 次抓不到就當成被限流、停下來；限流以 IP 計，後續的 TWSE 組（day-trade）也一併略過。每 20 天寫入一次；中斷後重跑只會補剩下的 NULL。
 
 預設只模擬（TWSE 逐日組不發請求，只印計畫）；加 `--apply` 才抓取並寫入。目標 DB 取環境變數
 `DATABASE_URL`（沒有才讀 .env），執行前先印出 host。
@@ -186,19 +186,21 @@ def run_twse_daily(
     rows: dict[dt.date, dict],
     apply: bool,
     min_interval: float,
-) -> None:
+) -> bool:
+    """逐日補一組 TWSE 欄位。回傳是否因疑似限流而中途停止（呼叫端據此略過後續 TWSE 組）。"""
     todo = null_cells(rows, cols)
     dates = sorted(todo)
     eta = len(dates) * (min_interval + 0.3) / 60
     print(f"[{name}] NULL：{len(dates)} 天（{_span(dates)}）；TWSE 每天 1 次，約 {eta:.0f} 分鐘")
     if not dates or not apply:
-        return
+        return False
 
     session = build_session(min_interval=min_interval)
     pending: list[tuple[dt.date, dict]] = []
     written = 0
     failures: list[tuple[dt.date, str]] = []
     consecutive = 0
+    rate_limited = False
     t0 = time.monotonic()
 
     def flush() -> None:
@@ -217,6 +219,7 @@ def run_twse_daily(
                 print(f"  ⚠ {d} 抓不到：{exc}")
                 if consecutive >= MAX_CONSECUTIVE_FAILURES:
                     print(f"  ✋ 連續 {consecutive} 次抓不到，疑似 TWSE 限流，停止；稍後重跑會接著補")
+                    rate_limited = True
                     break
                 continue
             consecutive = 0
@@ -231,6 +234,7 @@ def run_twse_daily(
     print(f"  完成：寫入 {written} 列，失敗 {len(failures)} 天，{time.monotonic() - t0:.0f}s")
     if failures:
         print(f"  失敗日期：{_fmt([d for d, _ in failures])}")
+    return rate_limited
 
 
 def _fetch_foreign_net(session: requests.Session, d: dt.date) -> dict:
@@ -291,14 +295,20 @@ def main() -> None:
     print(f"market_daily {len(rows)} 列（{_span(dates)}）；模式：{'寫入' if args.apply else '模擬'}")
     report_unhandled(rows)
 
+    # TWSE 限流以 IP 計：前一組被擋下後馬上換一組再打只會繼續被擋，後續 TWSE 組直接略過
+    # （txf 走 FinMind，不受影響）。
+    twse_rate_limited = False
     try:
         if "foreign-net" in groups:
-            run_twse_daily("foreign-net", FOREIGN_NET_COLS, _fetch_foreign_net,
-                           _make_foreign_net_writer(database_url),
-                           rows, args.apply, args.min_interval)
+            twse_rate_limited = run_twse_daily(
+                "foreign-net", FOREIGN_NET_COLS, _fetch_foreign_net,
+                _make_foreign_net_writer(database_url),
+                rows, args.apply, args.min_interval)
         if "txf" in groups:
             run_txf(database_url, rows, args.apply)
-        if "day-trade" in groups:
+        if "day-trade" in groups and twse_rate_limited:
+            print("[day-trade] 略過：前一組 TWSE 疑似限流，稍後重跑會接著補")
+        elif "day-trade" in groups:
             run_twse_daily("day-trade", DAY_TRADE_COLS, fetch_twse_day_trade,
                            lambda u: update_market_day_trade_batch(database_url, u),
                            rows, args.apply, args.min_interval)

@@ -614,6 +614,7 @@ python tools/backfill_market_nulls.py --only day-trade --apply # TWSE 逐日，�
   2026-11-23 與 DEV 重疊的 272 天、2,176 格逐格比對 FinMind 完全一致；口數淨額 = 多 − 空未平倉口數，
   金額淨額 = (多 − 空) 契約金額（千元）× 1000，合計欄只在三個身份別都在時才算。
 - **TWSE 限流**：要補的日期在 `market_daily` 已有列 = 確定是交易日，所以連續 3 次抓不到就當成限流、停下來。
+  限流以 IP 計，`foreign-net` 被擋下後同一次執行的 `day-trade` 也略過（印 `[day-trade] 略過`）；`txf` 走 FinMind 照跑。
   每 20 天寫入一次，中斷（含 Ctrl-C）前已抓到的會先寫進去；重跑只補剩下的 NULL。
 - 模擬模式下 TWSE 逐日組不發請求（只印天數與預估時間），`txf` 會打 1 次 FinMind 以列出覆蓋情況。
 - 不處理的欄位有 NULL 時會列出來：`tw_vix_close` 走 `tools/backfill_vix_history.py`；`txo_pc_oi_ratio` 走 `tools/backfill_pc_ratio.py`；
@@ -965,7 +966,7 @@ docker compose --profile app run --rm rawdata tw-stock-rawdata --date 2025-10-15
 
 ```bash
 pip install -e ".[test]"
-pytest                     # 全部（1096 個，無網路、無 DB）
+pytest                     # 全部（1098 個，無網路、無 DB）
 
 # 覆蓋率
 pytest --cov=src/tw_stock_rawdata --cov-report=term-missing
