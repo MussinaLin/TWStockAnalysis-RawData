@@ -87,6 +87,13 @@ class DataUnavailableError(RuntimeError):
 TWSE_WWW_PREFIX = "https://www.twse.com.tw"
 DEFAULT_TWSE_MIN_INTERVAL = 1.0
 
+# concords.moneydj.com 自 2026-12-14 起對同 IP 高頻請求回 HTTP 429。daily 逐檔抓持股佔比
+# 連發 272 檔，約 140～240 檔後全數 429，名單尾段寫成 NULL（持股佔比事後不會再補）。
+# 與 TWSE 不同，429 會被 _retry_on_transient 重試，但持續限流時重試只是每檔白等幾秒再失敗；
+# 仍以最小間隔從源頭避免觸發。持股（zcl）與融資融券（zcn）同 host，共用一個間隔。
+MONEYDJ_PREFIX = "https://concords.moneydj.com"
+DEFAULT_MONEYDJ_MIN_INTERVAL = 0.5
+
 
 class _MinIntervalAdapter(HTTPAdapter):
     """強制透過此 adapter 送出的請求之間至少間隔 min_interval 秒（序列化 + 最小間隔）。
@@ -111,24 +118,37 @@ class _MinIntervalAdapter(HTTPAdapter):
         return super().send(*args, **kwargs)
 
 
-def build_session(min_interval: float | None = None) -> requests.Session:
-    """建立帶 www.twse.com.tw pacing 的 HTTP session。
+def _min_interval_from_env(name: str, default: float) -> float:
+    """讀環境變數 name 當最小間隔（秒）；未設定或無法解析為數字時用 default。"""
+    raw = os.environ.get(name)
+    try:
+        return float(raw) if raw is not None else default
+    except ValueError:
+        return default
 
-    只對 www.twse.com.tw 加最小請求間隔（避免限流空殼回應，見 _MinIntervalAdapter）；
-    openapi.twse.com.tw / TPEX / MoneyDJ / TDCC 等其他 host 不受影響。
-    min_interval=None 時預設讀環境變數 TWSE_MIN_INTERVAL，否則用 DEFAULT_TWSE_MIN_INTERVAL，
+
+def build_session(min_interval: float | None = None) -> requests.Session:
+    """建立帶 www.twse.com.tw 與 MoneyDJ pacing 的 HTTP session。
+
+    只對 www.twse.com.tw（避免限流空殼回應）與 concords.moneydj.com（避免 429）加最小
+    請求間隔（見 _MinIntervalAdapter）；openapi.twse.com.tw / TPEX / TDCC 等其他 host
+    不受影響。兩個 host 各自一個 adapter、各自計時，打其中一個不必等另一個的間隔。
+
+    - TWSE：min_interval=None 時讀環境變數 TWSE_MIN_INTERVAL，否則用
+      DEFAULT_TWSE_MIN_INTERVAL。
+    - MoneyDJ：讀環境變數 MONEYDJ_MIN_INTERVAL，否則用 DEFAULT_MONEYDJ_MIN_INTERVAL。
     讓使用者免改 code 即可調參。
     """
     if min_interval is None:
-        raw = os.environ.get("TWSE_MIN_INTERVAL")
-        try:
-            min_interval = float(raw) if raw is not None else DEFAULT_TWSE_MIN_INTERVAL
-        except ValueError:
-            min_interval = DEFAULT_TWSE_MIN_INTERVAL
+        min_interval = _min_interval_from_env("TWSE_MIN_INTERVAL", DEFAULT_TWSE_MIN_INTERVAL)
+    moneydj_min_interval = _min_interval_from_env(
+        "MONEYDJ_MIN_INTERVAL", DEFAULT_MONEYDJ_MIN_INTERVAL
+    )
 
     session = requests.Session()
     session.headers.update({"User-Agent": "tw-stock-rawdata/0.1"})
     session.mount(TWSE_WWW_PREFIX, _MinIntervalAdapter(min_interval=min_interval))
+    session.mount(MONEYDJ_PREFIX, _MinIntervalAdapter(min_interval=moneydj_min_interval))
     return session
 
 
@@ -1071,6 +1091,9 @@ def _check_moneydj_zcl_header(table: pd.DataFrame) -> None:
         )
 
 
+@_retry_on_transient(
+    attempts=PER_SYMBOL_RETRY_ATTEMPTS, max_delay=PER_SYMBOL_RETRY_MAX_DELAY
+)
 def fetch_moneydj_holding_pct(
     session: requests.Session,
     symbol: str,
