@@ -33,10 +33,18 @@ def main() -> int:
                 print(f"    {m['method']} {m['url']} {m.get('params') or m.get('data')}")
 
     # 頂層例外＝該版本沒跑完。兩邊在同一處炸掉時呼叫與寫入都一樣（甚至都是空的），
-    # 不能因此判定為「完全相同」：任一邊有例外就算失敗。
+    # 不能因此判定為「完全相同」：任一邊有例外就算失敗。dahu／backfill-stocks 記在頂層
+    # error；daily 逐日跑，例外記成該日的 <TOP-LEVEL> 呼叫、頂層 error 是 null。
+    errored = False
     for ma, lbl in ((A, LA), (B, LB)):
         if ma.get("error"):
+            errored = True
             print(f"⚠ {lbl} 執行時拋出例外（視為失敗）：{ma['error']}")
+        for key, rec in sorted(ma["per_day"].items()):
+            for c in rec.get("calls", []):
+                if c.get("fn") == "<TOP-LEVEL>":
+                    errored = True
+                    print(f"⚠ {lbl} {key} 執行時拋出例外（視為失敗）：{c.get('raised')}")
 
     for key in sorted(set(a) | set(b)):
         ra, rb = a.get(key, {}), b.get(key, {})
@@ -89,7 +97,6 @@ def main() -> int:
         print("=" * 66)
     print(f"比對 {len(set(a) | set(b))} 個單位、{n_calls} 次呼叫")
     print(f"呼叫序列不同: {n_seq}   參數不同: {n_arg}   回傳不同: {n_ret}   寫入不同: {n_write}")
-    errored = bool(A.get("error") or B.get("error"))
     ok = (not diff_keys and not A.get("tape_misses") and not B.get("tape_misses")
           and not errored)
     if ok:

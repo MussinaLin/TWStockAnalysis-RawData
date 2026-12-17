@@ -62,15 +62,17 @@ change / 漲跌停那條路徑）。`dahu`、`backfill-stocks` 的區間由 `--s
 ## 比對什麼
 
 側錄每次 `fetch_*` / `prepare_*` 的**呼叫順序、傳入參數、完整回傳值**，
-外加被攔下的 DB 寫入內容（`upsert_daily_raw`、`upsert_market_daily`、`upsert_holder_percent`、
-`upsert_etf_daily`；其他 DB 讀寫只替換成假函式、不錄內容）。所以下列任一改變都看得出來：呼叫次數不同、順序不同、
+外加被攔下的 DB 寫入內容（`upsert_daily_raw`、`upsert_market_daily`、`upsert_holder_percent`；
+`upsert_etf_daily` 也攔下錄進去，但 ETF 清單攔成空的，實際不會有這種寫入；其他 DB 讀寫只替換成假函式、
+不錄內容）。所以下列任一改變都看得出來：呼叫次數不同、順序不同、
 參數不同、抓回或 normalize 出來的資料不同、要寫進 DB 的內容不同。
 
 **tape miss 本身就是差異訊號**：重放時某個版本要了 tape 裡沒有的請求，
 代表兩邊送出的請求集合不同。`compare.py` 會單獨標出來。
 
-**任一邊拋出頂層例外就算失敗**：`compare.py` 看到任一份輸出的 `error` 不是 null 就以退出碼 1 結束——
-兩邊在同一處炸掉時呼叫與寫入可能完全一樣（甚至都是空的），那不代表行為相同，而是兩邊都沒跑完。
+**任一邊拋出例外就算失敗**：`dahu`／`backfill-stocks` 的例外記在輸出的頂層 `error`，`daily` 逐日跑、
+例外記成該日的 `<TOP-LEVEL>` 呼叫（頂層 `error` 是 null）。`compare.py` 看到任一邊有其中一種就以退出碼 1
+結束——兩邊在同一處炸掉時呼叫與寫入可能完全一樣（甚至都是空的），那不代表行為相同，而是兩邊都沒跑完。
 
 ## 三個踩過的坑
 

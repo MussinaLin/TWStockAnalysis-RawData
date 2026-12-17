@@ -931,7 +931,8 @@ python tools/replay/compare.py /tmp/base.json /tmp/dev.json base dev
 
 三種模式（`daily` / `dahu` / `backfill-stocks`）分別涵蓋三條抓取路徑。比對的是每次
 `fetch_*` / `prepare_*` 的呼叫順序、參數、完整回傳值，外加被攔下的 DB 寫入內容
-（`upsert_daily_raw`、`upsert_market_daily`、`upsert_holder_percent`、`upsert_etf_daily` 四種）；任一邊拋出頂層例外
+（`upsert_daily_raw`、`upsert_market_daily`、`upsert_holder_percent` 三種；`upsert_etf_daily` 也攔下，但 ETF 清單
+攔成空的，實際不會有這種寫入）；任一邊拋出例外（`dahu`／`backfill-stocks` 的頂層、`daily` 的任何一天）
 `compare.py` 就判定失敗。涵蓋範圍有限：`daily` 模式直接呼叫
 `_run_for_date` 跑歷史日，不經 `_main_inner`，所以 daily 收尾（大盤融資／當沖校正、持股比例校正、ETF 規模）、
 發行股數刷新、一般回補的 MoneyDJ 預取、只在當天才走的持股估算都沒有涵蓋；`dahu` 模式的 ETF 清單攔成空的，
@@ -966,7 +967,7 @@ docker compose --profile app run --rm rawdata tw-stock-rawdata --date 2025-10-15
 
 ```bash
 pip install -e ".[test]"
-pytest                     # 全部（1098 個，無網路、無 DB）
+pytest                     # 全部（1099 個，無網路、無 DB）
 
 # 覆蓋率
 pytest --cov=src/tw_stock_rawdata --cov-report=term-missing

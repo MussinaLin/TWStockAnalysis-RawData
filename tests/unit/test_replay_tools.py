@@ -77,3 +77,18 @@ def test_compare_passes_identical_clean_runs(tmp_path) -> None:
     side = {"mode": "dahu", "per_day": {}, "error": None, "tape_misses": []}
     proc = _compare(tmp_path, side, dict(side))
     assert proc.returncode == 0
+
+
+def test_compare_fails_when_daily_mode_days_raised(tmp_path) -> None:
+    """daily 模式的例外記在各日的 <TOP-LEVEL> 呼叫、頂層 error 是 null；兩邊每天都炸在同一處也要判失敗。"""
+    side = {
+        "mode": "daily", "error": None, "tape_misses": [],
+        "per_day": {"2025-07-01": {
+            "calls": [{"fn": "<TOP-LEVEL>", "raised": "PoolTimeout: couldn't get a connection"}],
+            "writes": [],
+        }},
+    }
+    proc = _compare(tmp_path, side, json.loads(json.dumps(side)))
+    assert proc.returncode == 1
+    assert "2025-07-01" in proc.stdout
+    assert "PoolTimeout" in proc.stdout
