@@ -18,6 +18,8 @@ D1, D2, D3 = date(2026, 3, 2), date(2026, 3, 3), date(2026, 3, 4)
 
 def _run(monkeypatch, db: dict, src: dict) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@dev-host:5432/twstock")
+    # 不讀本機 .env：load_dotenv 寫進 os.environ 的變數 monkeypatch 不會還原，會漏到後面的測試。
+    monkeypatch.setattr(script, "load_dotenv", lambda *a, **k: None)
     monkeypatch.setattr(script, "load_market_vix", lambda url, s, e: dict(db))
     monkeypatch.setattr(script, "fetch_index_zone_vix", lambda s, e: dict(src))
     monkeypatch.setattr(sys, "argv", ["x", "--start", "2026-03-01", "--end", "2026-03-31"])

@@ -32,6 +32,8 @@ def _null_rows() -> dict[dt.date, dict]:
 def wiring(monkeypatch):
     calls: dict = {"day_trade": [], "txf": 0}
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@dev-host:5432/twstock")
+    # 不讀本機 .env：load_dotenv 寫進 os.environ 的變數 monkeypatch 不會還原，會漏到後面的測試。
+    monkeypatch.setattr(script, "load_dotenv", lambda *a, **k: None)
     monkeypatch.setattr(script, "load_rows", lambda url, s, e: _null_rows())
     monkeypatch.setattr(script, "build_session", lambda **k: None)
     monkeypatch.setattr(script, "close_pool", lambda: None)
