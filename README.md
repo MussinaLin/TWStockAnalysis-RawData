@@ -7,7 +7,9 @@
 本 repo 只負責：
 
 - 從 TWSE / TPEX / MoneyDJ / TDCC / TAIFEX（期交所）抓 raw data
-- 寫入 PostgreSQL：`stocks`、`stock_daily_raw`、`market_daily`、`stock_holder_percent`、`etfs`、`etf_daily`
+- 建立 6 張表的 schema（`stocks`、`stock_daily_raw`、`market_daily`、`stock_holder_percent`、`etfs`、`etf_daily`，
+  每次啟動由 `init_schema` 建表並跑線上 migration），寫入其中 5 張；`etfs` 手動維護，本 repo 只讀
+- 另唯讀 `config` 表的 `is_trading_day`（見「休市開關」）
 
 不負責：技術指標、選股、賣出警示、Telegram 通知（由下游 TWStockAnalysis 負責）。
 
@@ -27,6 +29,12 @@ pip install -e .
 cp .env.example .env
 # 編輯 .env，填入 PostgreSQL 連線字串
 ```
+
+必填環境變數（`.env` 或直接 export；已 export 的優先）：
+
+- `DATABASE_URL`：PostgreSQL 連線字串。
+- `USE_DB=true`：**必填**。沒設或不是 `true` 時程式只印「錯誤：需設定 USE_DB=true 和 DATABASE_URL」
+  就結束，而且 exit code 是 0——在 Railway 這類只設環境變數的地方漏設，排程看不出失敗。
 
 可選環境變數：
 
@@ -77,7 +85,7 @@ tw-stock-rawdata --backfill-vix --backfill-start 2026-08-01 --backfill-end 2026-
 # 強制覆蓋既有資料
 tw-stock-rawdata --backfill-start ... --backfill-end ... --force
 
-# 只刷新 stocks.issued_shares（daily 每次也會先刷新，見「發行股數與週轉率」）
+# 只刷新發行股數（daily 每次也會先刷新，見「發行股數與週轉率」）
 tw-stock-rawdata --update-shares
 
 # 更新大戶/散戶持股佔比與 ETF 受益人數（TDCC 集保戶股權分散表，每週一次；只更新此資料，其他不動）
@@ -91,9 +99,9 @@ tw-stock-rawdata --dahu --stocks 2330,2303
 tw-stock-rawdata --dahu --from 2026-05-01 --to 2026-05-31
 ```
 
-> 大戶持股佔比 = 持股 400 張（> 400,000 股）以上占集保庫存數比例，存於 `stock_holder_percent.major_ratio`（小數，如 0.7572）。
+> 大戶持股佔比 = 持股超過 400 張（> 400,000 股）的級距占集保庫存數比例，存於 `stock_holder_percent.major_ratio`（小數，如 0.7572）。
 >
-> 散戶持股佔比 = 持股小於 20 張（<= 20,000 股）占集保庫存數比例，存於 `stock_holder_percent.retail_ratio`（小數，如 0.1520）。兩者皆以 TDCC 分級下界判定，故以「整個級距」分類。
+> 散戶持股佔比 = 持股 20 張以下（<= 20,000 股）的級距占集保庫存數比例，存於 `stock_holder_percent.retail_ratio`（小數，如 0.1520）。兩者皆以 TDCC 分級下界判定，故以「整個級距」分類。
 >
 > ETF 受益人數 = 同一張分散表「合計」列的人數，存於 `etf_daily.holders`（見「ETF 規模與受益人數」一節）。
 
@@ -198,7 +206,7 @@ python tools/backfill_twse_insti.py --dates 2024-03-01,2024-03-04 --apply
 ```
 
   只 UPDATE 已存在、且出現在 T86 的列（不在 T86 的不動），四欄一律以 T86 為準（`--backfill-stocks`
-  寫過的列也改回 T86 的換算）。DB 有列代表是交易日，T86 回「沒有符合條件的資料」一律當成限流：
+  寫過的列也改回 T86 的換算）；T86 算出某欄為 NULL 時保留舊值。DB 有列代表是交易日，T86 回「沒有符合條件的資料」一律當成限流：
   等 180 秒重試 3 次，仍失敗就列在最後，用 `--dates` 重跑。
 
 ### 持股比例（foreign / insti / trust_holding_pct）
@@ -230,11 +238,14 @@ MoneyDJ 的外資比例就是官方表的數字（2026-12-11 比對 271/271 相�
 - 合計估計持股 ≤ 0 卻有投信持股時反推不出分母，寫 `NULL`；投信估計持股為 0 時寫 `0`。
 - `zcl` 靠欄位位置取值，表頭結構（含估計持股的第 5–8 欄）不符時整頁拒收，
   不會把錯位的數字寫進去。
-- 區間回補時某檔 MoneyDJ 取得失敗不 gating（該檔照寫，三欄為 `NULL`），但一定印出
-  `{symbol} 法人持股取得失敗：{原因}`，不會靜默吞掉。
-- **2026-12-14 起 MoneyDJ 對同一 IP 約 150 個請求後回 HTTP 429**，封鎖至少 10 分鐘、回應沒有
+- 一般區間回補（`--backfill-start/--backfill-end`）時某檔 MoneyDJ 取得失敗不 gating（該檔照寫，三欄為
+  `NULL`），但一定印出 `{symbol} 法人持股取得失敗：{原因}`，不會靜默吞掉。其他路徑不同：
+  `--backfill-stocks` 是同一頁同時供應三大法人買賣超，失敗時印 `{symbol} MoneyDJ 三大法人取得失敗：{原因}` 並整檔跳過
+  （見「回補特定股票」）；`--backfill-holding-pct` 印 `{symbol} MoneyDJ 取得失敗：{原因}` 並列入收尾的失敗清單。
+- **2026-12-14 起 MoneyDJ 持股頁（`zcl`）對同一 IP 約 150 個請求後回 HTTP 429**，封鎖至少 10 分鐘、回應沒有
   `Retry-After`；放慢請求（實測約 1 檔/秒）仍在相近的請求數被擋，行為像總量配額而非速率
-  限制。daily 原本逐檔打 272 檔，名單後段三欄被寫成 `NULL`、DEV／PROD 各自缺一段而不一致，
+  限制。同一 host 的融資融券頁（`zcn`，daily 的 D-1 修正每天約 272 次）是否計入同一配額未確認。
+  `fetch_moneydj_holding_pct` 刻意不重試（封鎖期間重試只會讓 daily 晚十幾分鐘）。daily 原本逐檔打 272 檔，名單後段三欄被寫成 `NULL`、DEV／PROD 各自缺一段而不一致，
   所以 daily 改成下面的做法，**不可改回逐檔打 MoneyDJ**。一般區間回補仍逐檔預取，超過配額的
   股票該段寫 `NULL`（寫入時 `NULL` 不蓋既有值），需要時用 `--backfill-holding-pct` 分批補。
 
@@ -248,7 +259,7 @@ daily 一個 MoneyDJ 持股頁都不打（校正另計，見下一節）：
 
 - **外資**：官方整批表當天的「全體外資及陸資持股比率」／「僑外資及陸資持股比率」，欄位以欄名
   定位；回應日期不是當天（尚未公布、休市回空表）一律視為沒資料，該市場外資寫 `NULL`，
-  印 `{TWSE|TPEX} 外資持股取得失敗：{原因}`。
+  印 `YYYY-MM-DD {TWSE|TPEX} 外資持股取得失敗：{原因}`。
 - **投信、法人**：用的是 MoneyDJ 的算法「前一天＋當天買賣超」：
   - 起點＝ D 之前 30 天內最近一筆三欄都有值的列（`load_holding_pct_base`）；前幾天被寫成
     `NULL` 時回溯到最近有值的那天，並把中間幾天的投信／自營買賣超一併加上，自己接回來。
@@ -260,7 +271,8 @@ daily 一個 MoneyDJ 持股頁都不打（校正另計，見下一節）：
     校正出來的）照買超往上、賣超不再更負；投信從未為負，等同下限 0。法人不低於外資。自營**不可**
     一律截成 0：DEV 有 18 檔長期為負，截掉會高估法人。
   - 外資缺值時法人算不出來，投信照算；起點、當天買賣超、發行股數任一缺值時投信與法人寫 `NULL`。
-  - 收尾印 `D 持股比例有值：外資 N、法人 N、投信 N（共 N 檔）`。
+  - 逐檔組列開始時印 `YYYY-MM-DD 持股比例有值：外資 N、法人 N、投信 N（共 N 檔）`。計數對象是全部啟用個股，
+    含之後因無價格或法人來源失敗而跳過不寫的檔；`--date` 歷史日也會印（法人、投信為 0）。
 - **準確度**（DEV 唯讀＋真實官方表，2026-12-15／16 單日估算對 MoneyDJ）：外資全部相同；投信
   最大差 0.02pp；法人最大差 0.06pp。用 DEV 2026-05～12 模擬「每週校正一次」：投信誤差中位數 0、
   p95 0.02pp，大誤差幾乎都來自 MoneyDJ 自己的季度校正跳動，最多 4 個交易日後由校正追上。
@@ -275,9 +287,10 @@ daily 寫完當天後（`target_date == today` 且有寫入），對 `crc32(代�
 - 每檔每週校正一次，遠低於約 150 個請求的配額；21 天的區間讓漏掉一兩次（該星期幾放假、429、
   daily 失敗）也補得回來，daily 被切斷留下的 `NULL` 也會在一週內補齊。
 - 分組只看代號本身，不看在清單裡的位置：DEV、PROD 啟用清單一時不同步時兩邊仍同一天校正。
-- 遇到 429 停止本輪（封鎖期間再打也全是 429）；其他錯誤印 `{symbol} 持股比例校正失敗：{原因}`
-  後換下一檔。收尾印 `持股比例校正 {起} ~ {D}：成功 N 檔、更新 N 列、失敗 N 檔、未執行 N 檔`，
-  失敗不影響 daily 的結束狀態。
+- 遇到 429 印 `{symbol} MoneyDJ 限流（429），停止本輪校正` 後停止本輪（封鎖期間再打也全是 429，該檔算
+  失敗、其餘算未執行）；其他錯誤印 `{symbol} 持股比例校正失敗：{原因}` 後換下一檔。收尾印
+  `持股比例校正 {起} ~ {D}：成功 N 檔、更新 N 列、失敗 N 檔、未執行 N 檔`，有失敗時尾端再加
+  `（失敗：代號,…）`。抓取失敗不影響 daily 的結束狀態。
 - 若某邊校正被擋、另一邊沒有，DEV／PROD 的投信、法人會暫時不同，直到下一次校正。
 
 #### 手動回補（--backfill-holding-pct）
@@ -300,13 +313,17 @@ daily 寫完當天後（`target_date == today` 且有寫入），對 `crc32(代�
 ### 發行股數與週轉率（stocks.issued_shares / turnover_rate）
 
 `turnover_rate` = 當日成交股數 ÷ `stocks.issued_shares`（比例，不是 %）。分母是公司基本資料的
-「已發行普通股數」：上市取 TWSE OpenAPI `opendata/t187ap03_L`，上櫃取 TPEX OpenAPI
-`mopsfin_t187ap03_O`，含未上市的私募股。2026-12 比對過，玩股網、鉅亨、HiStock 的週轉率／發行股數都用
+發行股數：上市取 TWSE OpenAPI `opendata/t187ap03_L` 的「已發行普通股數或TDR原股發行股數」（以關鍵字
+「已發行普通股數」比對欄名），含未上市的私募股；上櫃取 TPEX OpenAPI `mopsfin_t187ap03_O` 的 `IssueShares`
+（是否含私募未確認）。2026-12 比對過，玩股網、鉅亨、HiStock 的週轉率／發行股數都用
 這個數（例：2408 南亞科 3,450,205,894 股，含私募 351,578,000 股）。
 
-- **每次執行都刷新**：daily 與各種回補在第一次需要股數時打上述兩支 API（共 2 次請求），寫回
-  `stocks`（`upsert_stock_shares`）後才算 `turnover_rate`。API 失敗或只成功一個市場時，取不到的
-  股票沿用 DB 現有值。`--update-shares` 只做這一步。
+- **每次需要股數的執行都刷新**：daily、`--date`、一般區間回補、`--backfill-stocks` 在第一次需要股數時打上述
+  兩支 API（共 2 次請求），寫回 `stocks`（`upsert_stock_shares`）後才算 `turnover_rate`。API 失敗或只成功一個
+  市場時，取不到的股票沿用 DB 現有值。`--update-shares` 只做這一步；單一用途回補（`--backfill-limits` 等）與
+  `--dahu` 不刷新。
+- **寫回的範圍是 API 回傳的全部上市櫃公司**，不只啟用個股：既有列更新 `issued_shares`（名稱不是空字串時也
+  更新 `name`），不存在的代號會 INSERT 一列（`enabled` 預設 `FALSE`、`market_type` 為 `NULL`）。
 - **不要改回 `dts.twse.com.tw/opendata/t187ap03_L.csv`**：那份 CSV 的出表日期停在 2024-05-22，
   之後上市的股票（如 4585、7765）都不在裡面。加上舊邏輯是「DB 有資料就不打 API」，2026-12 時
   有 171 檔啟用股的股數停在 2024-05，4585／7765 一直是 NULL。
@@ -348,6 +365,20 @@ daily 寫完當天後（`target_date == today` 且有寫入），對 `crc32(代�
 - DB 當日無列（週末、休市）不發請求。某日某市場失敗不中斷，收尾列出未回補的日期與市場。
   結果冪等，可重複執行。
 
+### 大盤行情（market_daily 基本欄）
+
+daily、`--date`、一般區間回補每天寫一列（`--backfill-stocks` 不寫）。基本欄都來自 TWSE：
+
+| 欄位 | 意義 | 來源 |
+|------|------|------|
+| `taiex_open` / `taiex_high` / `taiex_low` / `taiex_close` | 加權指數開高低收 | `MI_5MINS_HIST`（月表） |
+| `total_volume` | **成交金額（元）**——欄名叫 volume，存的其實是金額；下游在讀，欄名不改 | `FMTQIK`（月表） |
+| `foreign_net` | 外資及陸資（不含外資自營商）買賣差額（元） | `BFI82U` |
+| `margin_balance` / `margin_balance_change` | 大盤融資餘額與增減（元），見「大盤融資餘額 D-1 校正」 | `MI_MARGN` |
+
+其餘欄位見以下各節。`market_daily` 這一列依附在個股寫入之後：個股全部跳過（休市、來源不足）時
+`market_daily` 也不寫。
+
 ### 台指期三大法人未平倉（market_daily.txf_*）
 
 `market_daily` 存臺股期貨（大台，TXF）的三大法人未平倉淨額，用來看外資等法人在期貨端的
@@ -363,8 +394,8 @@ daily 寫完當天後（`target_date == today` 且有寫入），對 `crc32(代�
 - **只算大台**，不含小台（MXF）、微台（TMF）。這是一般看盤軟體「外資台指期淨未平倉」的口徑。
   小台／微台另存原始口數，見下一節。
 - **合計欄**在任一身份別缺席時為 `NULL`，缺的不當 0 加（搭配 upsert 的 `COALESCE` 保留舊值）。
-- **daily**：`market_daily` 的第 5 個子來源，抓當日單日。與其他 4 個（TWSE）來源各自獨立失敗，
-  失敗只是這 8 欄不寫。一般 `--backfill-start/--backfill-end` 同樣每天打 1 次單日查詢。
+- **daily**：`market_daily` 的第 5 個子來源（前 4 個是 TWSE 的大盤 OHLC、成交金額、外資買賣超、融資餘額），
+  抓當日單日。與 `market_daily` 其他子來源各自獨立失敗，失敗只是這 8 欄不寫。一般 `--backfill-start/--backfill-end` 同樣每天打 1 次單日查詢。
 - **端點特性**（2026-11-16 實測）：
   - 吃日期區間，近三年整段一次回完（723 個交易日、約 1.6 秒）。
   - **只保留近三年**：起日太舊回「日期時間錯誤」。
@@ -514,14 +545,16 @@ python tools/backfill_vix_history.py --start 2022-01-01 --end 2026-11-20 --apply
   - 同時是備援：D 當晚 TWSE 若還沒公布（成交量大時會延後），D 先是 `NULL`，3 個交易日後補上。
   - 只在 daily 做（每天固定多 1 次 TWSE 請求）；`--date` 歷史日與區間回補不做 —— 舊日期抓到的
     本來就是最終值，最近 3 天內的由之後的 daily 校正到。
-  - 已知缺口：校正**只有這一次機會**。漏掉時該日停在 **D 當晚的初版**；若 D 當晚 TWSE 還沒公布，
-    就**一直是 `NULL`**（daily 只寫當天，之後沒有其他流程會再寫 D）。會漏的情況：
+  - 已知缺口：daily 的校正**只有這一次機會**。漏掉時該日停在 **D 當晚的初版**；若 D 當晚 TWSE 還沒公布，
+    就停在 `NULL`，直到手動補（見下面的修法）。會漏的情況：
     - 校正請求失敗（TWSE 限流回空殼、網路錯誤）：只印 `大盤當沖統計校正失敗`，不重試。
     - 「往前第 3 個」是用 DB 的列數算的：事後才用 `--date` 補進 DB 的日期會讓列數位移，
       附近某一天可能被跳過。單純某天 daily 沒跑不會漏（那天沒有列，之後的 daily 照列數接著校正）。
-    - 修法：對該日跑 `tw-stock-rawdata --date X`。X 已過 T+2，抓到的就是最終值；代價是會重跑
-      該日全部個股。
-- 歷史回補尚未提供（TWSE 2014-01-06 起都有資料）；目前只有 daily 與一般區間回補會寫。
+    - 修法：值是 `NULL` 的日子用 `python tools/backfill_market_nulls.py --only day-trade --apply` 補
+      （只補 NULL，見「一次性補 market_daily 的 NULL 欄位」）；值停在初版（非 NULL）的日子對該日跑
+      `tw-stock-rawdata --date X`，X 已過 T+2，抓到的就是最終值，代價是會重跑該日全部個股。
+- 寫入路徑：daily、`--date`、一般區間回補（都經 `_fetch_and_upsert_market_daily`），以及
+  `tools/backfill_market_nulls.py --only day-trade`（只補 NULL）。TWSE 2014-01-06 起都有資料。
 
 ### 臺指選擇權未平倉 P/C 比（market_daily.txo_pc_oi_ratio）
 
@@ -598,8 +631,9 @@ python tools/backfill_market_nulls.py --only day-trade --apply # TWSE 逐日，�
 - 融資融券：每檔整段 1 次（MoneyDJ）
 - 處置股名單：兩市場各切成 ≤ 6 個月的窗口查詢（回補 3 年共 14 次，見上一節）
 
-回補 1 檔 3 年約 **50 次請求**（一般日期區間回補是每個交易日 4 次全市場批次，
-同樣範圍約 2,900 次）。**呼叫端不需要自己分段執行或在段間 sleep**：唯一有截斷疑慮的
+回補 1 檔 3 年約 **50 次請求**（一般日期區間回補每個交易日約 16 次：個股 4 次全市場批次
+〔T86、MI_INDEX、TPEX 日行情、TPEX 三大法人〕＋ `market_daily` 12 次，同樣範圍約 1.2 萬次；另加每檔
+MoneyDJ 融資融券、持股各 1 次預取）。**呼叫端不需要自己分段執行或在段間 sleep**：唯一有截斷疑慮的
 處置股名單已經由本工具內部自動切段（見上一節），其餘來源都是逐月／逐檔的小請求。
 
 行為細節：
@@ -672,7 +706,7 @@ ON CONFLICT (symbol) DO NOTHING;
   列的日期 = 資料日期 `i`，所以 `nav` 是那天的**前一營業日**淨值。
 - 只在抓今天時跑（daily 與 `--date <今天>`），不看個股是否寫入成功；`--date <過去日>` 與各種回補都不跑
   （MIS 沒有歷史）。
-- 資料日期不是今天、清單代號不在 MIS、單位數或淨值不是正數 → 該檔不寫，印
+- 資料日期不是今天、清單代號不在 MIS、單位數或淨值不是正數、單位數不是整數 → 該檔不寫，印
   `⚠ ETF <代號> 規模未寫入：<原因>`。暫時性錯誤（5xx、斷線）會重試（同其他每日整批抓取）；
   仍失敗或寫入失敗只印 log，不讓 daily 失敗。MIS 沒有歷史，當天沒抓到就補不回來。
 
@@ -698,7 +732,8 @@ MIS 沒有歷史，daily 只能從上線那天開始累積；更早的規模用 
 - 近 12 個月、每月一筆，頁面說明是「每個月最後一個營業日的資產規模」（億元），
   所以寫在 `market_daily` 該月最後一個 `trade_date`。標籤只有英文月份，年份由最近一筆往前推；
   標籤不連續就該檔中止。
-- **只補 `aum_100m` 為 NULL 的列**，不覆蓋 daily 寫的值、不碰其他欄位；上市前的月份（值 <= 0）略過。
+- **只寫 `etf_daily` 沒有列、或 `aum_100m` 為 NULL 的日子**（判斷依據是執行開頭讀的快照），不覆蓋 daily
+  寫的值、不碰其他欄位；多數月底原本沒有列，所以實際上大多是 INSERT 新列。上市前的月份（值 <= 0）略過。
 - 每檔 1 次 www.twse.com.tw 請求（限速）；某檔失敗（含限流時的空殼頁面）印出後繼續下一檔，重跑即可。
 - 預設只模擬，加 `--apply` 才寫；先印目標 DB host。
 
@@ -722,13 +757,17 @@ STOCK_DAY_ALL → MI_INDEX → TPEX quotes → STOCK_DAY 月表
 ```
 
 前三個都是每日各抓一次的全市場批次資料，逐檔組列時只是記憶體查表、零額外請求；
-只有 `STOCK_DAY` 月表是**每檔各打一次** `www.twse.com.tw`。順序的重點就是把它墊底：
+只有 `STOCK_DAY` 月表是**每檔各打一次** `www.twse.com.tw`。`STOCK_DAY_ALL` 只有當天的快照，所以只在抓今天時打；
+`--date` 歷史日與一般區間回補實際的鏈是 `MI_INDEX → TPEX quotes → STOCK_DAY`。順序的重點就是把月表墊底：
 
 - **上櫃股（`stocks.market_type = 'tpex'`）完全跳過 `STOCK_DAY`。** 那支 API 只有上市
   資料，對上櫃代號必定回「很抱歉，沒有符合條件的資料!」，打了純粹消耗限流配額。
 - `market_type` 未知（`NULL`）時維持既有行為往下打，不誤殺。
-- `market_type` 欄由下游 TWStockAnalysis repo 維護，本 repo 只讀不寫；`db.py` 只保留
-  `ADD COLUMN IF NOT EXISTS` 讓全新 DB 也建得起來。
+- `market_type` 欄本 repo 只讀不寫（`upsert_stock_shares` 不碰它），值由
+  `TWStockAnalysis-RealtimeJob/scripts/backfill_market_type.py` 填（一次性 script，只處理 NULL）。新股經
+  `upsert_stock_shares` 插入後是 `NULL`，要重跑那支 script 才會填；在那之前照上一點往下打 `STOCK_DAY`。
+  `db.py` 的 `CREATE TABLE stocks` 本身就有這欄（全新 DB 用），另有 `ADD COLUMN IF NOT EXISTS`
+  給既有 DB 做線上 migration。
 
 `--backfill-stocks` 對市場別未知（DB 查不到該代號）的處理方式不同：`PerSymbolRangeProvider`
 （見 `_prefetch_symbol_ohlcv`）用第一個抓到資料的月份定調——先試 TWSE STOCK_DAY，
@@ -746,6 +785,8 @@ TWSE 限流——而限流回應與「真的沒資料」是同一個字串，無
 
 - **TWSE 端點採嚴格判準**（`stat` 必須是 `"OK"`）。缺 `stat` 鍵也視為異常——實測
   MI_INDEX 在交易日、休市日、無效參數、缺參數四種情境下一律回傳帶 `stat` 的 dict。
+  **例外**：處置股公告 `fetch_twse_disposition`（`rwd/zh/announcement/punish`）接受缺鍵與 `"ok"`／`"OK"`。
+  限流空殼的 `stat` 是一串中文，照樣會被擋；要改成嚴格版前先實打確認它回大寫 `"OK"`。
 - **TPEX 端點採寬鬆判準**（接受缺鍵與小寫 `"ok"`）。小寫 `ok` 確實只出現在 TPEX。
 
 **不要為了「統一」把 TWSE 放寬**：`www.twse.com.tw` 被限流時回 HTTP 200 +
@@ -758,7 +799,9 @@ TWSE 限流——而限流回應與「真的沒資料」是同一個字串，無
   （TWSE 尚未發布時會回前一日資料，寫下去等於把 D-1 標成 D）。
 - 官方外資持股表（`MI_QFIIS`、TPEX `insti/qfii`）：同樣日期不符就棄用；另外 0 列（休市、
   TPEX 尚未公布）也視為沒資料，不當成「全部個股都沒有外資」。
-- TPEX 整批：日期不符只印訊息、**資料照用**。
+- TPEX 整批（日行情、三大法人）：日期不符同樣**棄用**（`_fetch_tpex_sources`），印
+  `TPEX 日行情／三大法人日期不匹配`，上櫃股該日因無價格或法人來源而跳過。回應日期解析不出來（`None`）時
+  也棄用，但目前**不印**原因。
 - 期交所台指期未平倉：CSV 以日期為鍵，只取請求日（daily）或 DB 已有的日子（回補）。
 - `MI_INDEX` 額外有一條 fallback：端點沒宣告日期但確實有資料、且抓的就是今天時，
   視為今天；歷史日不做這個推定。
@@ -767,7 +810,9 @@ HTML 頁面（MoneyDJ 融資融券／法人持股、TDCC 集保分布）的 `pd.
 `flavor="lxml"`。不指定時，lxml 找不到表格會改試 bs4＋html5lib，而兩者都不是依賴
 （Docker 只裝 `pyproject.toml` 宣告的套件），錯誤頁／限流頁就會拋 `ImportError`、
 繞過重試與「該檔取得失敗就跳過」的處理，中斷整個 daily 或回補。指定後一律是
-`ValueError` → 重試 → `DataUnavailableError`。**不要**為了讓備援可用而加裝 html5lib：
+`ValueError`，最後都變成 `DataUnavailableError`：MoneyDJ 融資融券經 `_retry_on_transient` 重試後轉換；
+MoneyDJ 持股頁不重試（429 是總量配額，見「持股比例」）、直接轉換；TDCC 直接轉換，由 run 層
+`_fetch_tdcc_with_retry` 最多試 3 次。**不要**為了讓備援可用而加裝 html5lib：
 沒有表格的頁面換哪個解析器都一樣找不到表格。
 
 ### 來源失敗一律印 log
@@ -779,13 +824,17 @@ HTML 頁面（MoneyDJ 融資融券／法人持股、TDCC 集保分布）的 `pd.
 - 歷史單日回補（無 cache）的 MoneyDJ 融資融券：`{symbol} 融資融券取得失敗：{原因}`。
 - OHLCV fallback 鏈最後一環 `STOCK_DAY` 月表：`{symbol} STOCK_DAY 月表取得失敗：{原因}`
   （該檔 OHLCV 缺值寫 `NULL`）。
-- `market_daily` 的子來源各自印 `大盤 OHLC／大盤成交金額／大盤外資買賣超／大盤融資餘額／
-  台指期三大法人未平倉／台指 VIX／大盤當沖統計 取得失敗：{原因}`，小台／微台印
-  `小台三大法人未平倉取得失敗`、`微台全市場未平倉取得失敗` 等（商品 × 來源各一）；daily 收尾的當沖校正失敗印
-  `大盤當沖統計校正失敗`。包含「月表抓到了但沒有當日」（`MI_5MINS_HIST`、
-  `FMTQIK`）與 TWSE `stat` 不是 `OK`（`BFI82U`、`MI_MARGN`，原因帶 `stat` 原文，限流字串
-  看得出來）。這些欄寫成 `NULL` 後不會有流程回頭補（大盤當沖統計例外：daily 收尾會
-  重抓往前第 3 個交易日，見上），`MI_MARGN` 失敗還會連帶跳過 D-1
+- `market_daily` 的 12 個子來源各自印失敗原因：`大盤 OHLC 取得失敗`、`大盤成交金額取得失敗`、
+  `大盤外資買賣超取得失敗`、`大盤融資餘額取得失敗（D-1 校正一併跳過）`、`台指期三大法人未平倉取得失敗`、
+  `{小台|微台}三大法人未平倉取得失敗`、`{小台|微台}全市場未平倉取得失敗`、`台指 VIX 取得失敗`、
+  `臺指選擇權 P/C 比取得失敗`、`大盤當沖統計取得失敗`（後面都接 `：{原因}`）。包含「月表抓到了但沒有當日」
+  （`MI_5MINS_HIST`、`FMTQIK`、期交所小台／微台與 P/C）與 TWSE `stat` 不是 `OK`（`BFI82U`、`MI_MARGN`，原因帶
+  `stat` 原文，限流字串看得出來）。例外：大台未平倉在期交所 CSV 沒有當日時**不印**（實務上休市會回 alert 走
+  例外，幾乎碰不到）。另有 `大盤 D-1 margin_balance 校正失敗`；收尾的 `大盤融資收尾校正略過／失敗`、
+  `大盤當沖統計校正失敗`。
+- daily 本身不會回頭補這些 `NULL`（大盤當沖統計例外：daily 收尾會重抓往前第 3 個交易日，見上），要靠
+  `--date`、`--backfill-futures-oi`、`--backfill-vix`、`tools/backfill_market_nulls.py`（當沖、大台、外資買賣超）、
+  `tools/backfill_mini_futures_oi.py`、`tools/backfill_pc_ratio.py` 補。`MI_MARGN` 失敗還會連帶跳過 D-1
   校正，曾因此讓 DEV／PROD 的大盤融資餘額與外資買賣超各自缺漏而無人察覺。
 
 ### 每日 D-1 融資融券修正
@@ -817,8 +866,9 @@ D-1 的融資融券 9 欄：當日 OpenAPI 拿到的是速報版，MoneyDJ 是�
 
 ### 休市開關（config.is_trading_day）
 
-「純 daily 模式」（不帶任何參數）啟動時，會先讀共用 `config` 表（由下游
-TWStockAnalysis repo 擁有，本 repo 只讀不寫）中 `key = 'is_trading_day'` 的值：
+「純 daily 模式」（不帶任何模式參數，見 `_is_daily_mode`）啟動時，會先讀共用 `config` 表（由
+`TWStockAnalysis-RealtimeJob` 建立，本 repo 只讀不寫）中 `key = 'is_trading_day'` 的值。只帶 `--force`、
+`--stocks`、`--from`、`--to` 也算純 daily 模式（這幾個參數單獨使用時沒有作用、不會警告）：
 
 - `false` / `0` / `no`（不分大小寫）→ 印出休市訊息後直接結束（exit 0），不做任何抓取。
 - `true` / `1` / `yes` → 照常執行。
@@ -830,7 +880,7 @@ TWStockAnalysis repo 擁有，本 repo 只讀不寫）中 `key = 'is_trading_day
 
 每日流程在逐檔進度（`YYYY-MM-DD N/總數 symbol 名稱`）出現之前，還要跑完 DB 連線、
 schema、休市檢查、發行股數與數組整批抓取；這些階段原本在 happy path 上完全不印東西，
-慢下來時無從歸因。現在每個階段都會輸出起訖與耗時：
+慢下來時無從歸因。現在下列階段都會輸出起訖與耗時：
 
 ```
 [階段] DB 連線與 schema 開始
@@ -844,12 +894,19 @@ schema、休市檢查、發行股數與數組整批抓取；這些階段原本�
 ```
 
 - 進入階段時就印「開始」——階段若卡住不返回，至少定位得到卡在哪一段。
-- 階段拋例外時印「失敗」與耗時（例外照樣往外拋，不影響既有錯誤處理）。整批抓取包在
-  長窗口 retry 裡（`RETRY_ATTEMPTS=6`，backoff 上限約 56 秒），最貴的階段往往正是
-  重試到放棄的那個，所以失敗也必須計時。
-- 涵蓋的階段：DB 連線與 schema、休市檢查、載入啟用個股、載入發行股數、TWSE 三大法人 /
-  STOCK_DAY_ALL / MI_INDEX、TPEX 整批、TWSE 與 TPEX 融資融券、TWSE 與 TPEX 外資持股（整批）、
-  持股比例起點、逐檔組列、寫入 `stock_daily_raw`、大盤行情、持股比例校正。
+- 階段拋例外時印「失敗」與耗時（例外照樣往外拋，不影響既有錯誤處理）。多數整批抓取包在
+  長窗口 retry 裡（`RETRY_ATTEMPTS=6`，backoff 的 sleep 合計上限約 56 秒，不含每次請求的 timeout；
+  `STOCK_DAY_ALL` 沒有包 retry），最貴的階段往往正是重試到放棄的那個，所以失敗也必須計時。
+- 涵蓋的階段（`[階段]` 後的名稱，單日階段前面帶 `YYYY-MM-DD`）：
+  - 啟動：`DB 連線與 schema`、`休市檢查`、`載入啟用個股`、`載入發行股數`。
+  - 每日：`TWSE 三大法人`、`TWSE STOCK_DAY_ALL`、`TWSE MI_INDEX`、`TPEX 整批（日行情＋三大法人）`、
+    `TWSE 融資融券`、`TPEX 融資融券 V2`（失敗時再加 `TPEX 融資融券 OpenAPI（V2 回退）`）、
+    `{TWSE|TPEX} 外資持股（整批）`、`持股比例起點`、`處置股名單`、`逐檔組列（N 檔）`、
+    `寫入 stock_daily_raw（N 列）`、`大盤行情 market_daily`、`持股比例校正（週X組 N 檔）`。
+  - 回補專用：`預取處置股名單`、`預取個股區間 OHLCV／三大法人`（`--backfill-stocks`）。
+- **沒有計時**的步驟：D-1 融資融券修正（`_refresh_prev_day_margin`，每檔 1 次 MoneyDJ，約 272 次請求）、
+  `_settle_market_day_trade`、`_update_etf_daily`、`_settle_market_margin`；一般回補的 MoneyDJ 融資融券／
+  持股預取也沒有。
 
 ### 重構前後的資料一致性驗證
 
@@ -858,16 +915,23 @@ schema、休市檢查、發行股數與數組整批抓取；這些階段原本�
 
 ```bash
 git worktree add --detach /tmp/base-tree <重構前的 commit>
+# 1. 用基準版錄製（真的打 API）
 python tools/replay/capture.py --src /tmp/base-tree/src --mode daily --record \
+    --tape /tmp/tape.json --out /tmp/base.json
+# 2. 兩個版本都離線重放同一份 tape
+python tools/replay/capture.py --src /tmp/base-tree/src --mode daily \
     --tape /tmp/tape.json --out /tmp/base.json
 python tools/replay/capture.py --src ./src --mode daily \
     --tape /tmp/tape.json --out /tmp/dev.json
+# 3. 比對（退出碼 0 = 完全相同）
 python tools/replay/compare.py /tmp/base.json /tmp/dev.json base dev
 ```
 
-三種模式（`daily` / `dahu` / `backfill-stocks`）分別涵蓋三條抓取路徑，要三種都跑
-才算全覆蓋。比對的是每次 `fetch_*` / `prepare_*` 的呼叫順序、參數、完整回傳值，
-外加所有 DB 寫入內容。詳見 `tools/replay/README.md`。
+三種模式（`daily` / `dahu` / `backfill-stocks`）分別涵蓋三條抓取路徑。比對的是每次
+`fetch_*` / `prepare_*` 的呼叫順序、參數、完整回傳值，外加被攔下的 DB 寫入內容
+（`upsert_daily_raw`、`upsert_market_daily`、`upsert_holder_percent` 三種）。涵蓋範圍有限：`daily` 模式直接呼叫
+`_run_for_date` 跑歷史日，不經 `_main_inner`，所以 daily 收尾（大盤融資／當沖校正、持股比例校正、ETF 規模）、
+發行股數刷新、一般回補的 MoneyDJ 預取、只在當天才走的持股估算都沒有涵蓋。詳見 `tools/replay/README.md`。
 
 **為什麼是錄製／重放而不是各跑一次**：直接讓兩個版本各打一次 API，請求量翻倍
 （20 天約 17,680 次），且 TWSE 限流回應與「沒資料」同字串，上游不穩會被誤判成
@@ -875,7 +939,11 @@ python tools/replay/compare.py /tmp/base.json /tmp/dev.json base dev
 
 ## Docker
 
-容器以 `PYTHONUNBUFFERED=1` 執行。容器內 stdout 不是 TTY，Python 預設走 8KB 區塊緩衝，
+兩個映像：`Dockerfile`（daily，`CMD ["tw-stock-rawdata"]`）與 `Dockerfile-dahu`（每週，
+`CMD ["tw-stock-rawdata", "--dahu"]`）。都沒有 ENTRYPOINT，所以 `docker run`／`compose run` 後面接的參數會
+**整個取代** CMD，要帶完整指令。
+
+`Dockerfile` 以 `PYTHONUNBUFFERED=1` 執行（`Dockerfile-dahu` 目前沒有設）。容器內 stdout 不是 TTY，Python 預設走 8KB 區塊緩衝，
 輸出會累積到緩衝區滿才一次沖出——在 Railway 上看起來就像「啟動後靜默數分鐘」，而且同批
 沖出的行時間戳只差微秒，無法用來判斷各階段實際耗時。**不要拿掉這個環境變數**，否則上面
 的階段計時會失去意義。
@@ -886,15 +954,15 @@ PG infra 由下游 TWStockAnalysis repo 擁有：
 # 1. 先在 TWStockAnalysis repo 啟動 PG
 cd ../TWStockAnalysis && docker compose up -d postgres
 
-# 2. 在本 repo 用 compose profile 跑
-docker compose --profile app run --rm rawdata --date 2025-10-15
+# 2. 在本 repo 用 compose profile 跑（參數會取代 CMD，要寫完整指令）
+docker compose --profile app run --rm rawdata tw-stock-rawdata --date 2025-10-15
 ```
 
 ## 測試
 
 ```bash
 pip install -e ".[test]"
-pytest                     # 全部（668 個，無網路、無 DB）
+pytest                     # 全部（1086 個，無網路、無 DB）
 
 # 覆蓋率
 pytest --cov=src/tw_stock_rawdata --cov-report=term-missing
@@ -905,21 +973,29 @@ pytest --cov=src/tw_stock_rawdata --cov-report=term-missing
 - `FakeCursor` / `FakeConn` / `FakePool` + `install_fake_pool(monkeypatch, module, ...)`：
   psycopg 連線池。注意 patch 要打在**呼叫 `get_pool` 的那個模組**（通常是 `db_utils`），
   不是定義它的 `db`——`from .db import get_pool` 綁定的名稱不會被換掉。
+- `fake_pool` fixture：上面那組的 pytest fixture 版。
 - `FakeResponse` / `FakeSession`：HTTP 回應，同時支援 `.text` 與 `.json()`，
-  並記錄每次 GET 的 `(url, params)` 供斷言。
+  並記錄每次 GET 的 `(url, params)` 供斷言。`FakeSession` 只有 `.get`；期交所的 POST 端點由各測試檔自備替身。
 
-目前覆蓋率（`pytest --cov`）：
+目前覆蓋率（`pytest --cov`，2026-12-17）：
 
 | 模組 | 覆蓋率 |
 |---|---:|
 | `price_limit.py` | 100% |
-| `db_utils.py` | 99% |
+| `db_utils.py` | 98% |
+| `run.py` | 92% |
 | `config.py` | 90% |
-| `run.py` | 88% |
-| `sources.py` | 81% |
-| `prepare.py` | 76% |
+| `sources.py` | 88% |
+| `prepare.py` | 86% |
 | `db.py` | 37% |
-| **總計** | **85%** |
+| **總計** | **90%** |
 
-`db.py` 偏低是因為它主體是約 150 行的 schema DDL 字串與連線池，需要真的 DB 才走得到；
+`db.py` 偏低是因為它主體是約 245 行的 schema DDL 字串與連線池，需要真的 DB 才走得到；
 其邏輯分支極少（radon 平均 CC 1.75，無任何 rank B 以上函式）。
+
+## 其他文件
+
+- `README.md`（本檔）、`CLAUDE.md`、`tools/replay/README.md` 隨程式維護。
+- `docs/superpowers/specs/`、`docs/superpowers/plans/`、`docs/refactor-map.md`、`docs/refactor-plan.md` 是有日期的
+  設計／重構紀錄，描述的是當時的程式（行號、函式名、測試數都會過時），**不隨程式更新**；與現行行為衝突時以
+  程式和本檔為準。
