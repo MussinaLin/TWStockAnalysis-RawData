@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from contextlib import contextmanager
 import math
 from decimal import Decimal
+from typing import NamedTuple
 
 import pandas as pd
 import psycopg
@@ -534,6 +535,72 @@ def load_symbols_in_range(
             (start, end),
         ).fetchall()
     return sorted({r[0] for r in rows})
+
+
+class HoldingBase(NamedTuple):
+    """daily 累加投信／法人持股的起點：起點那天的三欄，加上起點之後到 D 之前的買賣超合計。
+
+    買賣超單位與 stock_daily_raw 相同（張）。起點就是前一個交易日時兩個合計為 0。
+    """
+
+    base_date: dt.date
+    foreign_holding_pct: float
+    insti_holding_pct: float
+    trust_holding_pct: float
+    trust_net_since: int
+    dealer_net_since: int
+
+
+_HOLDING_BASE_LOOKBACK_DAYS = 30
+
+_HOLDING_BASE_SQL = """
+WITH base AS (
+    SELECT DISTINCT ON (symbol)
+           symbol, trade_date AS base_date,
+           foreign_holding_pct, insti_holding_pct, trust_holding_pct
+    FROM stock_daily_raw
+    WHERE trade_date < %(date)s AND trade_date >= %(since)s
+      AND foreign_holding_pct IS NOT NULL
+      AND insti_holding_pct IS NOT NULL
+      AND trust_holding_pct IS NOT NULL
+    ORDER BY symbol, trade_date DESC
+)
+SELECT b.symbol, b.base_date,
+       b.foreign_holding_pct, b.insti_holding_pct, b.trust_holding_pct,
+       COALESCE(SUM(r.trust_net), 0), COALESCE(SUM(r.dealer_net), 0)
+FROM base b
+LEFT JOIN stock_daily_raw r
+       ON r.symbol = b.symbol
+      AND r.trade_date > b.base_date AND r.trade_date < %(date)s
+      AND r.trade_date >= %(since)s
+GROUP BY b.symbol, b.base_date,
+         b.foreign_holding_pct, b.insti_holding_pct, b.trust_holding_pct
+HAVING COUNT(r.trade_date) = COUNT(r.trust_net)
+   AND COUNT(r.trade_date) = COUNT(r.dealer_net)
+"""
+
+
+def load_holding_pct_base(
+    database_url: str,
+    date: dt.date,
+    lookback_days: int = _HOLDING_BASE_LOOKBACK_DAYS,
+) -> dict[str, HoldingBase]:
+    """每檔在 D 之前最近一筆三欄持股比例都有值的列，作為 daily 累加的起點。
+
+    起點不一定是前一個交易日：前幾天被限流或官方表抓失敗而寫 NULL 時，回溯到最近有值
+    的那天，並把中間那幾天的投信／自營買賣超加總回傳，daily 就能自己接上。中間任一天
+    買賣超是 NULL 就加不出來，該檔不回傳（寫 NULL，等輪流校正）。超過 lookback_days
+    的起點不用：累加越久，跟 MoneyDJ 的校正差越多。
+    """
+    params = {"date": date, "since": date - dt.timedelta(days=lookback_days)}
+    rows = _fetch_all(database_url, _HOLDING_BASE_SQL, params)
+    return {
+        symbol: HoldingBase(
+            base_date, float(foreign), float(insti), float(trust),
+            int(trust_net), int(dealer_net),
+        )
+        for symbol, base_date, foreign, insti, trust, trust_net, dealer_net in rows
+    }
 
 
 # ---------------------------------------------------------------------------
