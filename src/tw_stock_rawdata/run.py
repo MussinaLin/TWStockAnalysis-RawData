@@ -1278,6 +1278,12 @@ def _settle_and_write_margin_day(
         if today is not None and nxt is not None and nxt[0] == today[0]:
             data = _settle_margin_balances(data, today[1:], nxt[1:])
             n_settled += 1
+        elif next_tables is not None and today is not None:
+            # 隔日該市場的表有抓到、卻沒有這檔（或只出現在另一市場）：逐檔列出。
+            # 隔日該市場整張表取得失敗的，上面已整個市場列過，不重複。
+            next_df = next_tables[0] if today[0] == "TWSE" else next_tables[1]
+            if next_df is not None:
+                unsettled.append(f"{day.date} {symbol}（{next_day.date} 不在同一市場的表內）")
         data["short_margin_ratio"] = _short_margin_ratio(
             data.get("margin_balance"), data.get("short_balance"))
         updates.append((symbol, day.date, data))

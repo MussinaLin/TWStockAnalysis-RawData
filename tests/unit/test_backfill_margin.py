@@ -360,6 +360,7 @@ def test_next_day_fetch_failure_keeps_that_market_unsettled(backfill, capsys) ->
     out = capsys.readouterr().out
     line = _unsettled_line(out)
     assert "2026-05-21" in line and "TWSE" in line and "TPEX" not in line
+    assert "2330" not in line  # 整個市場已列為取得失敗，不再逐檔重複列
     assert "未回補" not in out
 
 
@@ -378,7 +379,8 @@ def test_non_adjacent_next_day_is_not_used(backfill, capsys) -> None:
     assert "2026-05-21" in _unsettled_line(capsys.readouterr().out)
 
 
-def test_symbol_absent_from_next_day_table_keeps_same_day_values(backfill) -> None:
+def test_symbol_absent_from_next_day_table_keeps_same_day_values(backfill, capsys) -> None:
+    """隔日表裡沒有這檔 → 保留當日值，並在收尾列出是哪一檔（同其他未校正情況）。"""
     backfill["twse"][MAY21] = _twse_2330(MAY21, 26952, prev_bal=26900, prev_short=90)
     backfill["tpex"][MAY21] = (_table(), MAY21)
     backfill["twse"][MAY22] = (_table(_row("2317", 1, 1, 1, 1, 50, 5)), MAY22)
@@ -388,10 +390,11 @@ def test_symbol_absent_from_next_day_table_keeps_same_day_values(backfill) -> No
 
     ((_, _, data),) = backfill["written"][0]
     assert data["margin_balance"] == 26952
+    assert "2026-05-21 2330（2026-05-22 不在同一市場的表內）" in _unsettled_line(capsys.readouterr().out)
 
 
-def test_next_day_prev_balance_must_come_from_same_market(backfill) -> None:
-    """D 取自上市、D+1 只出現在上櫃表 → 不同市場的前日餘額不可拿來校正。"""
+def test_next_day_prev_balance_must_come_from_same_market(backfill, capsys) -> None:
+    """D 取自上市、D+1 只出現在上櫃表 → 不同市場的前日餘額不可拿來校正，並在收尾列出。"""
     backfill["twse"][MAY21] = _twse_2330(MAY21, 26952, prev_bal=26900, prev_short=90)
     backfill["tpex"][MAY21] = (_table(), MAY21)
     backfill["twse"][MAY22] = (_table(), MAY22)
@@ -401,6 +404,7 @@ def test_next_day_prev_balance_must_come_from_same_market(backfill) -> None:
 
     ((_, _, data),) = backfill["written"][0]
     assert data["margin_balance"] == 26952
+    assert "2026-05-21 2330（2026-05-22 不在同一市場的表內）" in _unsettled_line(capsys.readouterr().out)
 
 
 def test_missing_same_day_prev_balance_adjusts_exchange_change(backfill) -> None:
