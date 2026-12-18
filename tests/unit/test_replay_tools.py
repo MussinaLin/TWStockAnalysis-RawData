@@ -92,3 +92,15 @@ def test_compare_fails_when_daily_mode_days_raised(tmp_path) -> None:
     assert proc.returncode == 1
     assert "2025-07-01" in proc.stdout
     assert "PoolTimeout" in proc.stdout
+
+
+def test_daily_mode_calls_run_for_date_with_matching_signature(tmp_path) -> None:
+    """capture 的 daily 模式直接呼叫 _run_for_date，參數要跟受測版本的簽名對得上（空 tape 下
+    抓取一定失敗，但不可是呼叫本身的 TypeError）。"""
+    days = tmp_path / "days.json"
+    days.write_text('["2025-07-16"]', encoding="utf-8")
+    result = _capture(tmp_path, "daily", "--days", str(days))
+    raised = [c.get("raised", "") for rec in result["per_day"].values() for c in rec["calls"]
+              if c["fn"] == "<TOP-LEVEL>"]
+    assert not [r for r in raised if r.startswith("TypeError")], raised
+    assert result["per_day"]["2025-07-16"]["calls"], "應至少有一次被側錄的呼叫"
