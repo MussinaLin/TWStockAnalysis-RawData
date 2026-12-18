@@ -593,6 +593,10 @@ def load_holding_pct_base(
     的那天，並把中間那幾天的投信／自營買賣超加總回傳，daily 就能自己接上。中間任一天
     買賣超是 NULL 就加不出來，該檔不回傳（寫 NULL，等輪流校正）。超過 lookback_days
     的起點不用：累加越久，跟 MoneyDJ 的校正差越多。
+
+    已知缺口：HAVING 只擋得住「有列但買賣超是 NULL」；中間某天整列不存在（那天 daily
+    沒跑、或該檔整檔被跳過）不會被發現，等於把那天的買賣超當成 0 加總，要等輪流校正
+    修回來。要擋得對照交易日數，目前沒做。
     """
     params = {"date": date, "since": date - dt.timedelta(days=lookback_days)}
     rows = _fetch_all(database_url, _HOLDING_BASE_SQL, params)
