@@ -119,7 +119,7 @@ def wiring(monkeypatch):
 
 def _run(date=TODAY, today=TODAY, **kw):
     params = dict(
-        session=None, date=date, holdings=_holdings(), sheet_names=set(),
+        session=None, date=date, holdings=_holdings(),
         twse_month_cache={}, config=CONFIG, today=today,
     )
     params.update(kw)
@@ -371,10 +371,8 @@ class TestWriteAndSideEffects:
         assert _run() is False
         assert wiring["upserts"] == []
 
-    def test_successful_write_registers_sheet_name(self, wiring) -> None:
-        names: set[str] = set()
-        assert _run(sheet_names=names) is True
-        assert names == {TODAY.isoformat()}
+    def test_successful_write_upserts_once(self, wiring) -> None:
+        assert _run() is True
         assert wiring["upserts"] == [(TODAY, 1)]
 
     def test_market_daily_written_by_default(self, wiring) -> None:

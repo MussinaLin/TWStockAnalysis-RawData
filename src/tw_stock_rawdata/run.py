@@ -2907,7 +2907,6 @@ def _run_for_date(
     session: requests.Session,
     date: dt.date,
     holdings: pd.DataFrame,
-    sheet_names: set[str],
     twse_month_cache: dict[tuple[str, dt.date], pd.DataFrame],
     config: AppConfig,
     today: dt.date,
@@ -2943,7 +2942,7 @@ def _run_for_date(
     if provider is not None:
         return _run_date_per_symbol(
             session=session, date=date, sheet_name=sheet_name, holdings=holdings,
-            sheet_names=sheet_names, config=config, provider=provider,
+            config=config, provider=provider,
             issued_shares=issued_shares, margin_cache=margin_cache,
             holding_pct_cache=holding_pct_cache, name_map=name_map,
             disposition=disposition,
@@ -2951,7 +2950,7 @@ def _run_for_date(
 
     return _run_date_batch(
         session=session, date=date, sheet_name=sheet_name, holdings=holdings,
-        sheet_names=sheet_names, twse_month_cache=twse_month_cache, config=config,
+        twse_month_cache=twse_month_cache, config=config,
         today=today, issued_shares=issued_shares, margin_cache=margin_cache,
         holding_pct_cache=holding_pct_cache, name_map=name_map,
         write_market_daily=write_market_daily, disposition=disposition,
@@ -2964,7 +2963,6 @@ def _run_date_per_symbol(
     date: dt.date,
     sheet_name: str,
     holdings: pd.DataFrame,
-    sheet_names: set[str],
     config: AppConfig,
     provider: RowSourceProvider,
     issued_shares: dict[str, int] | None,
@@ -3000,7 +2998,6 @@ def _run_date_per_symbol(
         print(f"{sheet_name} 無可寫入資料（該日無交易或來源取得失敗）。")
         return False
 
-    sheet_names.add(sheet_name)
     with _phase(f"{sheet_name} 寫入 stock_daily_raw（{len(output_df)} 列）"):
         upsert_daily_raw(config.database_url, date, output_df)
     return True
@@ -3012,7 +3009,6 @@ def _run_date_batch(
     date: dt.date,
     sheet_name: str,
     holdings: pd.DataFrame,
-    sheet_names: set[str],
     twse_month_cache: dict[tuple[str, dt.date], pd.DataFrame],
     config: AppConfig,
     today: dt.date,
@@ -3121,8 +3117,6 @@ def _run_date_batch(
     if output_df["close"].isna().all():
         print(f"{sheet_name} 當天價格資料尚未公告，未寫入。")
         return False
-
-    sheet_names.add(sheet_name)
 
     with _phase(f"{sheet_name} 寫入 stock_daily_raw（{len(output_df)} 列）"):
         upsert_daily_raw(config.database_url, date, output_df)
@@ -3632,11 +3626,10 @@ def _main_inner(
             for s in stock_list
         ])
 
-        sheet_names = set()
         written_days = 0
         for date in backfill_dates:
             if _run_for_date(
-                session, date, stocks_holdings, sheet_names, twse_month_cache,
+                session, date, stocks_holdings, twse_month_cache,
                 config, today,
                 issued_shares=issued_shares,
                 margin_cache=margin_cache,
@@ -3693,11 +3686,10 @@ def _main_inner(
         with _phase("預取處置股名單"):
             disposition = _fetch_disposition(session, start_date, end_date)
 
-        sheet_names = set()
         last_written: dt.date | None = None
         for date in backfill_dates:
             if _run_for_date(
-                session, date, holdings, sheet_names, twse_month_cache,
+                session, date, holdings, twse_month_cache,
                 config, today,
                 issued_shares=issued_shares,
                 margin_cache=margin_cache,
@@ -3717,9 +3709,8 @@ def _main_inner(
         return
 
     # Single date mode (today / --date)
-    sheet_names = set()
     written = _run_for_date(
-        session, target_date, holdings, sheet_names, twse_month_cache,
+        session, target_date, holdings, twse_month_cache,
         config, today,
         issued_shares=issued_shares,
         name_map=name_map,

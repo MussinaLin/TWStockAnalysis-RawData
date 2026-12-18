@@ -150,17 +150,23 @@ def main() -> None:
         days = [dt.date.fromisoformat(d) for d in json.load(open(args.days, encoding="utf-8"))]
         holdings = pd.DataFrame(stocks)
         name_map = {s["symbol"]: s["name"] for s in stocks}
-        # 同一支 capture 要跑基準版與新版：_run_for_date 的參數有增刪過（skip_existing 已移除），
-        # 依受測版本的簽名決定要不要帶，前幾個位置參數照舊。
+        # 同一支 capture 要跑基準版與新版：_run_for_date 的參數有刪過（sheet_names、skip_existing），
+        # 依受測版本的簽名決定要不要帶。一律用關鍵字傳——位置傳參在簽名改動時會錯位卻不報錯
+        # （空 tape 下 T86 先失敗、錯位的 config 根本沒被用到）。
         sig = inspect.signature(run._run_for_date).parameters
-        extra_kw = {"skip_existing": False} if "skip_existing" in sig else {}
+        extra_kw = {}
+        if "sheet_names" in sig:
+            extra_kw["sheet_names"] = set()
+        if "skip_existing" in sig:
+            extra_kw["skip_existing"] = False
         for day in days:
             calls.clear()
             del writes[:]
             try:
                 with redirect_stdout(buf):
-                    run._run_for_date(session, day, holdings.copy(), set(), {}, config,
-                                      today, name_map=name_map, **extra_kw)
+                    run._run_for_date(session=session, date=day, holdings=holdings.copy(),
+                                      twse_month_cache={}, config=config, today=today,
+                                      name_map=name_map, **extra_kw)
             except Exception as e:
                 calls.append({"fn": "<TOP-LEVEL>", "raised": f"{type(e).__name__}: {str(e)[:150]}"})
             per_day[day.isoformat()] = {"calls": list(calls), "writes": list(writes)}

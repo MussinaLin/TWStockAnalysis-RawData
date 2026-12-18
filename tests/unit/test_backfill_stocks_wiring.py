@@ -72,7 +72,6 @@ def test_run_for_date_with_provider_skips_batch_fetches(
         session=None,
         date=dt.date(2025, 7, 31),
         holdings=holdings,
-        sheet_names=set(),
         twse_month_cache={},
         config=_Config(),
         today=dt.date(2026, 8, 22),
@@ -108,7 +107,6 @@ def test_run_for_date_without_provider_still_fetches_batches(
         session=None,
         date=dt.date(2025, 7, 31),
         holdings=holdings,
-        sheet_names=set(),
         twse_month_cache={},
         config=_Config(),
         today=dt.date(2026, 8, 22),
@@ -132,7 +130,6 @@ def test_run_for_date_with_provider_skips_weekend(batch_spies) -> None:
         session=None,
         date=dt.date(2025, 8, 2),  # 週六
         holdings=holdings,
-        sheet_names=set(),
         twse_month_cache={},
         config=_Config(),
         today=dt.date(2026, 8, 22),
