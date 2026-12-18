@@ -131,15 +131,6 @@ class TestEarlyGuards:
         assert _run(date=WEEKEND) is False
         assert wiring["upserts"] == []
 
-    def test_skip_existing_short_circuits(self, wiring) -> None:
-        names = {TODAY.isoformat()}
-        assert _run(sheet_names=names, skip_existing=True) is False
-        assert wiring["upserts"] == []
-
-    def test_without_skip_existing_still_writes(self, wiring) -> None:
-        names = {TODAY.isoformat()}
-        assert _run(sheet_names=names, skip_existing=False) is True
-
 
 class TestTwseConfirmedGate:
     """三個來源全都拿不到當日資料時視為休市，不可寫入。"""

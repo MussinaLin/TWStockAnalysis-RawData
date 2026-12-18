@@ -968,7 +968,7 @@ docker compose --profile app run --rm rawdata tw-stock-rawdata --date 2025-10-15
 
 ```bash
 pip install -e ".[test]"
-pytest                     # 全部（1099 個，無網路、無 DB）
+pytest                     # 全部（1097 個，無網路、無 DB）
 
 # 覆蓋率
 pytest --cov=src/tw_stock_rawdata --cov-report=term-missing

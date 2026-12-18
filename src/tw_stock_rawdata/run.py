@@ -2911,7 +2911,6 @@ def _run_for_date(
     twse_month_cache: dict[tuple[str, dt.date], pd.DataFrame],
     config: AppConfig,
     today: dt.date,
-    skip_existing: bool = False,
     issued_shares: dict[str, int] | None = None,
     margin_cache: dict[str, dict[dt.date, dict]] | None = None,
     holding_pct_cache: dict[str, dict[dt.date, dict]] | None = None,
@@ -2939,10 +2938,6 @@ def _run_for_date(
 
     if date.weekday() >= 5:
         print(f"{sheet_name} 週末休市，略過寫入")
-        return False
-
-    if skip_existing and sheet_name in sheet_names:
-        print(f"已存在 {sheet_name}，略過回補。")
         return False
 
     if provider is not None:
@@ -3637,12 +3632,12 @@ def _main_inner(
             for s in stock_list
         ])
 
-        sheet_names = set()  # 不需 dedup（skip_existing=False）
+        sheet_names = set()
         written_days = 0
         for date in backfill_dates:
             if _run_for_date(
                 session, date, stocks_holdings, sheet_names, twse_month_cache,
-                config, today, skip_existing=False,
+                config, today,
                 issued_shares=issued_shares,
                 margin_cache=margin_cache,
                 holding_pct_cache=holding_pct_cache,
@@ -3726,7 +3721,6 @@ def _main_inner(
     written = _run_for_date(
         session, target_date, holdings, sheet_names, twse_month_cache,
         config, today,
-        skip_existing=False,
         issued_shares=issued_shares,
         name_map=name_map,
     )
