@@ -216,3 +216,94 @@ def test_stock_day_network_error_keeps_current_and_is_logged(monkeypatch, capsys
     )
     assert result.close is None
     assert "2330 STOCK_DAY 月表取得失敗：連線被重設" in capsys.readouterr().out
+
+
+def test_stock_day_network_error_trips_breaker_for_rest_of_day(monkeypatch, capsys) -> None:
+    """同一天第一次網路錯誤後，其餘個股不再打 STOCK_DAY。
+
+    TWSE 掛掉時每檔都要跑完 PER_SYMBOL 的 3 次重試（逾時每次 30 秒），上市股數百檔
+    會把 daily 拖上數小時，還會踩到限流。
+    """
+    import requests
+
+    calls: list[str] = []
+
+    def _fail(session, stock_no, date):  # noqa: ANN001 - 測試替身
+        calls.append(stock_no)
+        raise requests.ConnectionError("連線被重設")
+
+    monkeypatch.setattr(run, "fetch_twse_stock_day", _fail)
+    stock_day_down: set[dt.date] = set()
+    results = [
+        run._fetch_ohlcv_with_fallback(
+            session=None, date=DATE, symbol=symbol,
+            twse_day_all=None, twse_mi_index=None,
+            tpex_quotes=_empty_quotes(),
+            twse_month_cache={},
+            market_type="twse",
+            stock_day_down=stock_day_down,
+        )
+        for symbol in ("2330", "2317")
+    ]
+
+    assert calls == ["2330"]
+    assert stock_day_down == {DATE}
+    assert all(r.close is None for r in results)
+    out = capsys.readouterr().out
+    assert "2330 STOCK_DAY 月表取得失敗：連線被重設" in out
+    assert f"STOCK_DAY 網路錯誤，{DATE} 其餘個股略過 STOCK_DAY" in out
+    assert f"2317 STOCK_DAY 略過（{DATE} 已遇網路錯誤）" in out
+
+
+def test_stock_day_unavailable_does_not_trip_breaker(monkeypatch) -> None:
+    """DataUnavailableError（該檔沒資料）不重試、每檔只打 1 次，不觸發斷路。"""
+    calls: list[str] = []
+
+    def _fail(session, stock_no, date):  # noqa: ANN001 - 測試替身
+        calls.append(stock_no)
+        raise DataUnavailableError("很抱歉，沒有符合條件的資料!")
+
+    monkeypatch.setattr(run, "fetch_twse_stock_day", _fail)
+    stock_day_down: set[dt.date] = set()
+    for symbol in ("2330", "2317"):
+        run._fetch_ohlcv_with_fallback(
+            session=None, date=DATE, symbol=symbol,
+            twse_day_all=None, twse_mi_index=None,
+            tpex_quotes=_empty_quotes(),
+            twse_month_cache={},
+            market_type="twse",
+            stock_day_down=stock_day_down,
+        )
+
+    assert calls == ["2330", "2317"]
+    assert stock_day_down == set()
+
+
+def test_batch_provider_breaker_is_per_instance(monkeypatch) -> None:
+    """斷路狀態跟著 provider（每天一個）：同一個 provider 斷了就不再打，新的一天重新嘗試。"""
+    import requests
+
+    calls: list[str] = []
+
+    def _fail(session, stock_no, date):  # noqa: ANN001 - 測試替身
+        calls.append(stock_no)
+        raise requests.ConnectionError("連線被重設")
+
+    monkeypatch.setattr(run, "fetch_twse_stock_day", _fail)
+
+    def _provider() -> run.BatchSourceProvider:
+        insti = pd.DataFrame(columns=["symbol", "foreign_net", "trust_net", "dealer_net"])
+        return run.BatchSourceProvider(
+            session=None, twse_3insti=insti,
+            twse_day_all=None, twse_mi_index=None,
+            tpex_quotes=_empty_quotes(), tpex_3insti=insti,
+            twse_month_cache={},
+        )
+
+    day1 = _provider()
+    day1.ohlcv("2330", DATE, "twse")
+    day1.ohlcv("2317", DATE, "twse")
+    next_date = DATE + dt.timedelta(days=1)
+    _provider().ohlcv("2317", next_date, "twse")
+
+    assert calls == ["2330", "2317"]

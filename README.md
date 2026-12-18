@@ -771,6 +771,11 @@ STOCK_DAY_ALL → MI_INDEX → TPEX quotes → STOCK_DAY 月表
   `upsert_stock_shares` 插入後是 `NULL`，要重跑那支 script 才會填；在那之前照上一點往下打 `STOCK_DAY`。
   `db.py` 的 `CREATE TABLE stocks` 本身就有這欄（全新 DB 用），另有 `ADD COLUMN IF NOT EXISTS`
   給既有 DB 做線上 migration。
+- **同一天遇到網路錯誤就斷路。** `STOCK_DAY` 重試用盡後的網路錯誤（5xx、斷線、逾時）只讓該檔缺值，
+  並且當天其餘個股不再打 `STOCK_DAY`（直接缺值寫 `NULL`）：TWSE 掛掉時每檔都要跑完 3 次重試
+  （逾時每次 30 秒），數百檔會把 daily 拖上數小時、也會踩到限流。斷路只維持一天（狀態在每天新建的
+  `BatchSourceProvider` 上），回補的下一天會重新嘗試。「沒資料」（`DataUnavailableError`）不重試、
+  每檔只打 1 次，不觸發斷路。
 
 `--backfill-stocks` 對市場別未知（DB 查不到該代號）的處理方式不同：`PerSymbolRangeProvider`
 （見 `_prefetch_symbol_ohlcv`）用第一個抓到資料的月份定調——先試 TWSE STOCK_DAY，
@@ -826,7 +831,9 @@ MoneyDJ 持股頁不重試（429 是總量配額，見「持股比例」）、�
 
 - 歷史單日回補（無 cache）的 MoneyDJ 融資融券：`{symbol} 融資融券取得失敗：{原因}`。
 - OHLCV fallback 鏈最後一環 `STOCK_DAY` 月表：`{symbol} STOCK_DAY 月表取得失敗：{原因}`
-  （該檔 OHLCV 缺值寫 `NULL`；沒資料與重試用盡後的網路錯誤都一樣，不中斷整天）。
+  （該檔 OHLCV 缺值寫 `NULL`；沒資料與重試用盡後的網路錯誤都一樣，不中斷整天）。網路錯誤時另印
+  `STOCK_DAY 網路錯誤，{日期} 其餘個股略過 STOCK_DAY（缺值寫 NULL）`，當天之後需要月表的個股各印
+  `{symbol} STOCK_DAY 略過（{日期} 已遇網路錯誤）`（見「OHLCV 來源順序」的斷路說明）。
 - `market_daily` 的 12 個子來源各自印失敗原因：`大盤 OHLC 取得失敗`、`大盤成交金額取得失敗`、
   `大盤外資買賣超取得失敗`、`大盤融資餘額取得失敗（D-1 校正一併跳過）`、`台指期三大法人未平倉取得失敗`、
   `{小台|微台}三大法人未平倉取得失敗`、`{小台|微台}全市場未平倉取得失敗`、`台指 VIX 取得失敗`、
@@ -968,7 +975,7 @@ docker compose --profile app run --rm rawdata tw-stock-rawdata --date 2025-10-15
 
 ```bash
 pip install -e ".[test]"
-pytest                     # 全部（1097 個，無網路、無 DB）
+pytest                     # 全部（1100 個，無網路、無 DB）
 
 # 覆蓋率
 pytest --cov=src/tw_stock_rawdata --cov-report=term-missing

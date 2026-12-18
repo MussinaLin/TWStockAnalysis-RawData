@@ -1507,6 +1507,7 @@ class BatchSourceProvider:
 
     純委派給既有的自由函式，**零行為變更**。自由函式刻意保留在模組層級，
     既有的 `test_run_ohlcv_source_order` / `test_run_stock_sources` 因此不需改動。
+    唯一自帶的狀態是當天的 STOCK_DAY 斷路（`_stock_day_down`）。
     """
 
     def __init__(
@@ -1529,6 +1530,9 @@ class BatchSourceProvider:
         self._tpex_quotes = tpex_quotes
         self._tpex_3insti = tpex_3insti
         self._twse_month_cache = twse_month_cache
+        # STOCK_DAY 斷路（見 `_fill_ohlcv_from_stock_day`）。provider 每天建一個，所以斷路
+        # 只維持一天：回補下一天會重新嘗試，偶發中斷不會讓後面每天都少掉這層補值。
+        self._stock_day_down: set[dt.date] = set()
         self._twse_insti_ok = twse_insti_ok
         self._tpex_insti_ok = tpex_insti_ok
 
@@ -1551,6 +1555,7 @@ class BatchSourceProvider:
             tpex_quotes=self._tpex_quotes,
             twse_month_cache=self._twse_month_cache,
             market_type=market_type,
+            stock_day_down=self._stock_day_down,
         )
 
     def insti(
@@ -2051,23 +2056,38 @@ def _fill_ohlcv_from_stock_day(
     symbol: str,
     twse_month_cache: dict[tuple[str, dt.date], pd.DataFrame],
     current: tuple,
+    stock_day_down: set[dt.date] | None = None,
 ) -> tuple:
     """STOCK_DAY 逐檔月表補值 —— 全函式唯一的逐檔 HTTP，最後手段。
 
     抓不到（DataUnavailableError，或重試用盡後的 requests.RequestException 如 5xx、斷線）
     時印出原因並原樣回傳 current，不讓例外往外擴散：這是 fallback 鏈的最後一環，缺值由
     呼叫端寫成 NULL；單一檔的網路錯誤不該中斷整天。
+
+    斷路（stock_day_down，`BatchSourceProvider` 每天一份）：網路錯誤時把 date 記進去，
+    同一天其餘個股不再打 STOCK_DAY。TWSE 掛掉時每檔都要跑完 PER_SYMBOL 的 3 次重試
+    （逾時每次 30 秒），上市股數百檔會把 daily 拖上數小時、也會踩到限流。
+    DataUnavailableError 不斷路：它不重試、每檔只打 1 次，且可能只是該檔沒資料。
     """
     month_start = date.replace(day=1)
     cache_key = (symbol, month_start)
     twse_day = twse_month_cache.get(cache_key)
 
     if twse_day is None:
+        if stock_day_down is not None and date in stock_day_down:
+            print(f"    {symbol} STOCK_DAY 略過（{date} 已遇網路錯誤）")
+            return current
         try:
             twse_day = fetch_twse_stock_day(session, symbol, date)
             twse_month_cache[cache_key] = twse_day
-        except (DataUnavailableError, requests.RequestException) as exc:
+        except DataUnavailableError as exc:
             print(f"    {symbol} STOCK_DAY 月表取得失敗：{exc}")
+            return current
+        except requests.RequestException as exc:
+            print(f"    {symbol} STOCK_DAY 月表取得失敗：{exc}")
+            if stock_day_down is not None:
+                stock_day_down.add(date)
+                print(f"    STOCK_DAY 網路錯誤，{date} 其餘個股略過 STOCK_DAY（缺值寫 NULL）")
             return current
 
     # find_twse_ohlcv 的順序是 (open, high, low, close, volume)，
@@ -2125,6 +2145,7 @@ def _fetch_ohlcv_with_fallback(
     tpex_quotes: pd.DataFrame,
     twse_month_cache: dict[tuple[str, dt.date], pd.DataFrame],
     market_type: str | None = None,
+    stock_day_down: set[dt.date] | None = None,
 ) -> OhlcvResult:
     """Fetch OHLCV with fallback chain: DAY_ALL -> MI_INDEX -> TPEX -> STOCK_DAY.
 
@@ -2165,7 +2186,9 @@ def _fetch_ohlcv_with_fallback(
     # TWSE STOCK_DAY 月表 —— 唯一的逐檔 HTTP，最後手段。
     # 上櫃股直接跳過：TWSE 月表沒有上櫃資料，打了也只是消耗限流配額。
     if market_type != "tpex" and any(v is None for v in ohlcv):
-        ohlcv = _fill_ohlcv_from_stock_day(session, date, symbol, twse_month_cache, ohlcv)
+        ohlcv = _fill_ohlcv_from_stock_day(
+            session, date, symbol, twse_month_cache, ohlcv, stock_day_down
+        )
 
     open_price, close_price, high_price, low_price, volume = ohlcv
     return OhlcvResult(
