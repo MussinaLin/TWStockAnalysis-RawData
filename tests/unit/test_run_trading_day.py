@@ -56,7 +56,6 @@ def _make_args(**overrides) -> object:
         stocks=None,
         from_date=None,
         to_date=None,
-        force=False,
     )
     defaults.update(overrides)
     return argparse.Namespace(**defaults)

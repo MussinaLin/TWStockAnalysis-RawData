@@ -516,10 +516,6 @@ def _parse_args() -> argparse.Namespace:
         "--to", dest="to_date", type=str, default=None,
         help="搭配 --dahu：更新區間結束日（YYYY-MM-DD）",
     )
-    parser.add_argument(
-        "--force", action="store_true",
-        help="目前沒有作用（一般回補本來就會重寫每一天）；保留只為相容既有指令",
-    )
     return parser.parse_args()
 
 
@@ -3641,7 +3637,7 @@ def _main_inner(
             for s in stock_list
         ])
 
-        sheet_names = set()  # 不需 dedup（force 模式忽略，沒 force 也沒 skip 邏輯）
+        sheet_names = set()  # 不需 dedup（skip_existing=False）
         written_days = 0
         for date in backfill_dates:
             if _run_for_date(
@@ -3693,8 +3689,7 @@ def _main_inner(
             start_date = target_date
         end_date = _parse_date(args.backfill_end) if args.backfill_end else target_date
         backfill_dates = _build_date_range(start_date, end_date)
-        force_msg = "（強制覆蓋）" if args.force else ""
-        print(f"回補 {len(backfill_dates)} 天：{backfill_dates[0]} ~ {backfill_dates[-1]}{force_msg}")
+        print(f"回補 {len(backfill_dates)} 天：{backfill_dates[0]} ~ {backfill_dates[-1]}")
 
         margin_cache = _prefetch_margin_cache(session, holdings, start_date, end_date)
         holding_pct_cache = _prefetch_holding_pct_cache(session, holdings, start_date, end_date)
@@ -3709,7 +3704,6 @@ def _main_inner(
             if _run_for_date(
                 session, date, holdings, sheet_names, twse_month_cache,
                 config, today,
-                skip_existing=not args.force,
                 issued_shares=issued_shares,
                 margin_cache=margin_cache,
                 holding_pct_cache=holding_pct_cache,

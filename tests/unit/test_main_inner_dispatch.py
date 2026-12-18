@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import sys
 
 import pandas as pd
 import psycopg
@@ -30,7 +31,7 @@ def _args(**kw) -> argparse.Namespace:
         "backfill_disposition": False, "backfill_holding_pct": False,
         "backfill_margin": False, "backfill_futures_oi": False, "backfill_vix": False,
         "update_shares": False, "dahu": False,
-        "force": False, "stocks": None, "from_date": None, "to_date": None,
+        "stocks": None, "from_date": None, "to_date": None,
     }
     base.update(kw)
     return argparse.Namespace(**base)
@@ -235,22 +236,14 @@ class TestGeneralBackfillAndSingleDate:
         )
         assert spies.get("run_for_date") == 3
 
-    def test_force_disables_skip_existing(self, spies, monkeypatch) -> None:
-        seen = {}
-        monkeypatch.setattr(run, "_run_for_date", lambda *a, **k: seen.update(k) or True)
-        run._main_inner(
-            CONFIG, _args(backfill_start="2026-08-01", backfill_end="2026-08-01", force=True),
-            TODAY, TODAY,
-        )
-        assert seen["skip_existing"] is False
-
-    def test_without_force_skips_existing(self, spies, monkeypatch) -> None:
-        seen = {}
-        monkeypatch.setattr(run, "_run_for_date", lambda *a, **k: seen.update(k) or True)
-        run._main_inner(
-            CONFIG, _args(backfill_start="2026-08-01", backfill_end="2026-08-01"), TODAY, TODAY
-        )
-        assert seen["skip_existing"] is True
+    def test_force_flag_is_removed(self, monkeypatch) -> None:
+        """--force 從來沒有作用（回補本來就重寫每一天），已移除；帶了要報錯而不是默默忽略。"""
+        monkeypatch.setattr(sys, "argv", [
+            "tw-stock-rawdata", "--backfill-start", "2026-08-01", "--backfill-end", "2026-08-01",
+            "--force",
+        ])
+        with pytest.raises(SystemExit):
+            run._parse_args()
 
     def test_prev_margin_refresh_only_when_something_written(self, spies, monkeypatch) -> None:
         monkeypatch.setattr(run, "_run_for_date", lambda *a, **k: False)

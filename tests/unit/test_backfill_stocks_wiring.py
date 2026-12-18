@@ -312,7 +312,6 @@ def test_reversed_backfill_range_is_normalized_before_prefetch(monkeypatch) -> N
         backfill_margin=False, backfill_futures_oi=False, backfill_vix=False,
         backfill_stocks="2330",
         backfill_start="2025-10-15", backfill_end="2025-08-01",  # 顛倒
-        force=False,
     )
 
     class _Config:

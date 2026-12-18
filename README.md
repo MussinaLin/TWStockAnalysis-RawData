@@ -53,7 +53,7 @@ tw-stock-rawdata
 # 指定日期
 tw-stock-rawdata --date 2025-10-15
 
-# 回補區間
+# 回補區間（區間內每一天都重抓重寫，不跳過 DB 已有的日期；新值是 NULL 時保留舊值）
 tw-stock-rawdata --backfill-start 2025-08-01 --backfill-end 2025-10-15
 
 # 回補指定股票
@@ -81,11 +81,6 @@ tw-stock-rawdata --backfill-futures-oi --backfill-start 2025-01-01 --backfill-en
 
 # 只回補 market_daily 的台指 VIX 收盤值（期交所只提供近 4 個月，每月 1 次請求）
 tw-stock-rawdata --backfill-vix --backfill-start 2026-08-01 --backfill-end 2026-11-20
-
-# --force：目前沒有作用。它只關掉「同一次執行內已處理過的日期略過」，但回補日期本來就不重複、
-# 不會去查 DB 既有資料，所以加不加都會重寫每一天（寫入走 COALESCE，新值是 NULL 時保留舊值）。
-# 保留只為相容既有指令。
-tw-stock-rawdata --backfill-start ... --backfill-end ... --force
 
 # 只刷新發行股數（daily 每次也會先刷新，見「發行股數與週轉率」）
 tw-stock-rawdata --update-shares
@@ -135,8 +130,8 @@ tw-stock-rawdata --dahu --from 2026-05-01 --to 2026-05-31
 歷史資料可用 `--backfill-limits` 回補：每個交易日只打 `MI_INDEX`（上市）與 TPEX
 `dailyQuotes`（上櫃）兩個批量行情 API，不重打三大法人 / 融資融券 / 持股。
 它只 `UPDATE` 已存在的 row，不會新增 row；推不出參考價的個股整檔跳過，
-不會把既有值蓋成 `NULL`。結果冪等，可重複執行，不需 `--force`，
-也不支援 `--backfill-stocks`（同時傳入會被忽略，並印警告）。
+不會把既有值蓋成 `NULL`。結果冪等，可重複執行。
+不支援 `--backfill-stocks`（同時傳入會被忽略，並印警告）。
 
 > 注意：重跑只能修正「修正後仍算得出數值」的錯值。若要把既有非 `NULL` 的值改回
 > `NULL`（例如日後排除新上市櫃前五日），因 upsert 採 `COALESCE`、回補對算出
@@ -184,7 +179,7 @@ tw-stock-rawdata --dahu --from 2026-05-01 --to 2026-05-31
 
 歷史資料可用 `--backfill-disposition` 回補，整段公告一次查完（長區間自動切段），逐日只 `UPDATE`
 已存在的 row（不新增 row）。與 `--backfill-limits` 不同，它**支援** `--backfill-stocks`
-限定股票。兩市場名單皆取得失敗時直接放棄、不寫入。結果冪等，可重複執行，不需 `--force`。
+限定股票。兩市場名單皆取得失敗時直接放棄、不寫入。結果冪等，可重複執行。
 
 ### 三大法人買賣超（foreign_net / trust_net / dealer_net）
 
@@ -312,7 +307,7 @@ daily 寫完當天後（`target_date == today` 且有寫入），對 `crc32(代�
   只算值真的有變的列。
 
 支援 `--backfill-stocks` 限定股票；某檔 MoneyDJ 失敗時繼續下一檔，收尾列出失敗代號供
-重跑。結果冪等，可重複執行，不需 `--force`。請求數 = 檔數，一次超過約 150 檔會被 429，
+重跑。結果冪等，可重複執行。請求數 = 檔數，一次超過約 150 檔會被 429，
 大範圍時用 `--backfill-stocks` 分批、隔一段時間再跑。daily 的缺漏一般不需要它（輪流校正
 一週內會補齊），用在要立刻補、或要整段改寫成 MoneyDJ 值的時候。
 
@@ -875,7 +870,7 @@ D-1 的融資融券 9 欄：當日 OpenAPI 拿到的是速報版，MoneyDJ 是�
 ### 休市開關（config.is_trading_day）
 
 「純 daily 模式」（不帶任何模式參數，見 `_is_daily_mode`）啟動時，會先讀共用 `config` 表（由
-`TWStockAnalysis-RealtimeJob` 建立，本 repo 只讀不寫）中 `key = 'is_trading_day'` 的值。只帶 `--force`、
+`TWStockAnalysis-RealtimeJob` 建立，本 repo 只讀不寫）中 `key = 'is_trading_day'` 的值。只帶
 `--stocks`、`--from`、`--to` 也算純 daily 模式（這幾個參數單獨使用時沒有作用、不會警告）：
 
 - `false` / `0` / `no`（不分大小寫）→ 印出休市訊息後直接結束（exit 0），不做任何抓取。
@@ -973,7 +968,7 @@ docker compose --profile app run --rm rawdata tw-stock-rawdata --date 2025-10-15
 
 ```bash
 pip install -e ".[test]"
-pytest                     # 全部（1099 個，無網路、無 DB）
+pytest                     # 全部（1098 個，無網路、無 DB）
 
 # 覆蓋率
 pytest --cov=src/tw_stock_rawdata --cov-report=term-missing

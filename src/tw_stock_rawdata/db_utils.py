@@ -226,7 +226,7 @@ def upsert_daily_raw(
     新值為 NULL 時保留 DB 既有值。避免某子來源（法人 / 融資融券 / TPEX）當日暫時性
     fetch 失敗、整欄變 None 時，把先前抓好的資料蓋成 NULL。非 NULL 的修正照常生效。
 
-    注意：此語意下 --force 回補也無法把欄位清成 NULL（這是刻意的，避免破壞好資料）。
+    注意：此語意下回補也無法把欄位清成 NULL（這是刻意的，避免破壞好資料）。
     需要刻意覆寫 NULL 的情境（如 MoneyDJ 權威修正）走 update_prev_day_margin_batch。
     """
     if df.empty:
