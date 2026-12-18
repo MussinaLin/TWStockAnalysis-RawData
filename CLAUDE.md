@@ -95,7 +95,14 @@ PG 實例（docker compose 的 postgres 服務、`twstock-net` 網路）由下�
 
 - **upsert 用 COALESCE**：`upsert_daily_raw` / `upsert_market_daily` 的 ON CONFLICT 是
   `col = COALESCE(EXCLUDED.col, table.col)` — 新值是 NULL 時**不覆寫**舊值，避免某個
-  子來源失敗把已寫好的好資料蓋成 NULL。不要改回直接 `EXCLUDED.col`。
+  子來源失敗把已寫好的好資料蓋成 NULL。不要改回直接 `EXCLUDED.col`。`upsert_etf_daily` 與各回補用的
+  `update_*_batch`（持股比例、融資融券、market_daily 各欄）同樣 COALESCE。**直接覆寫的例外**（改之前先看理由）：
+  - `update_prev_day_margin_batch`（daily 的個股 D-1 融資融券 9 欄）：MoneyDJ 為準，None 會寫成 NULL，刻意的。
+  - `correct_prev_margin_balance`（大盤 D-1 融資餘額）：找不到前前日餘額時 `margin_balance_change` 寫 NULL。
+  - `update_price_limits_batch`／`update_disposition_batch`、`upsert_stock_shares` 的 `issued_shares`：實際不會
+    傳 None（呼叫端已排除 None；處置非處置寫 `0`；股數在 prepare 已 dropna）。
+  - `upsert_holder_percent` 的 `major_ratio`：沿用改名前的舊表，None 會蓋成 NULL；是否刻意未確認
+    （同表 `retail_ratio` 是 COALESCE）。
 - **逐檔跳過半套資料**：個股若該日缺關鍵來源（見 `_stock_sources_ok`），整檔跳過
   不寫，避免寫入半套 raw。
 - **retry profile 分兩種**（`sources.py` 的 `_retry_on_transient`）：長窗口 `RETRY_ATTEMPTS=6` 給大多數整批
