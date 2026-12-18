@@ -33,7 +33,7 @@ tw-stock-rawdata                      # 今天
 tw-stock-rawdata --date 2025-10-15    # 指定日
 tw-stock-rawdata --backfill-start 2025-08-01 --backfill-end 2025-10-15
 tw-stock-rawdata --backfill-stocks 2330,2317 --backfill-start ... --backfill-end ...
-tw-stock-rawdata --backfill-start ... --backfill-end ... --force  # 強制覆蓋
+tw-stock-rawdata --backfill-start ... --backfill-end ... --force  # 目前無作用：一般回補本來就重寫每一天，只為相容保留
 tw-stock-rawdata --backfill-limits --backfill-start ... --backfill-end ...  # 只回補漲跌停價（只 UPDATE；不支援 --backfill-stocks）
 tw-stock-rawdata --backfill-disposition --backfill-start ... --backfill-end ...  # 只回補處置股註記
 tw-stock-rawdata --backfill-holding-pct --backfill-start ... --backfill-end ...  # 只回補外資／法人／投信持股比例（覆寫既有值）

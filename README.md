@@ -82,7 +82,9 @@ tw-stock-rawdata --backfill-futures-oi --backfill-start 2025-01-01 --backfill-en
 # 只回補 market_daily 的台指 VIX 收盤值（期交所只提供近 4 個月，每月 1 次請求）
 tw-stock-rawdata --backfill-vix --backfill-start 2026-08-01 --backfill-end 2026-11-20
 
-# 強制覆蓋既有資料
+# --force：目前沒有作用。它只關掉「同一次執行內已處理過的日期略過」，但回補日期本來就不重複、
+# 不會去查 DB 既有資料，所以加不加都會重寫每一天（寫入走 COALESCE，新值是 NULL 時保留舊值）。
+# 保留只為相容既有指令。
 tw-stock-rawdata --backfill-start ... --backfill-end ... --force
 
 # 只刷新發行股數（daily 每次也會先刷新，見「發行股數與週轉率」）

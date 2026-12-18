@@ -518,7 +518,7 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--force", action="store_true",
-        help="強制覆蓋已存在的資料",
+        help="目前沒有作用（一般回補本來就會重寫每一天）；保留只為相容既有指令",
     )
     return parser.parse_args()
 
